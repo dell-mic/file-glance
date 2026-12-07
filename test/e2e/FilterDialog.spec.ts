@@ -58,7 +58,7 @@ test(`Filter dialog autocompletes column names`, async ({ page }) => {
   // Dot access also works at runtime (row proxy maps names to indices)
   await fillCodeEditor(page, "filterCodeInput", 'return row.ID === "1"')
   await page.waitForTimeout(600)
-  await expect(page.locator("#filterDialog")).toContainText("Matching rows: 1")
+  await expect(page.locator("#filterDialog")).toContainText("Matching rows after filter: 1")
   await expect(page.getByTestId("btnFilterApply")).toBeEnabled()
 })
 
@@ -104,7 +104,7 @@ test(`Filter dialog shows runtime errors from applying the filter`, async ({
   await fillCodeEditor(page, "filterCodeInput", "return asdf")
   await page.waitForTimeout(600)
   await expect(page.locator("#filterDialog")).toContainText(/ReferenceError/)
-  await expect(page.locator("#filterDialog")).toContainText("Matching rows: 0")
+  await expect(page.locator("#filterDialog")).toContainText("Matching rows after filter: 0")
   await expect(page.getByTestId("btnFilterApply")).toBeDisabled()
 
   // ReferenceError only on some rows: error is displayed, but Apply stays
@@ -116,7 +116,7 @@ test(`Filter dialog shows runtime errors from applying the filter`, async ({
   )
   await page.waitForTimeout(600)
   await expect(page.locator("#filterDialog")).toContainText(/ReferenceError/)
-  await expect(page.locator("#filterDialog")).toContainText("Matching rows: 2")
+  await expect(page.locator("#filterDialog")).toContainText("Matching rows after filter: 2")
   await expect(page.getByTestId("btnFilterApply")).toBeEnabled()
 })
 

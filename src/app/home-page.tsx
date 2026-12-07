@@ -2000,6 +2000,15 @@ export default function Home() {
                             setFilterDialogOpen(false)
                             setAppliedFilterFunctionCode(code)
                           }}
+                          onRemove={
+                            appliedFilterFunctionCode
+                              ? () => {
+                                  setFilterDialogOpen(false)
+                                  setAppliedFilterFunctionCode(null)
+                                  setFilterFunctionCode("")
+                                }
+                              : undefined
+                          }
                         />
                       )}
                       <ExportDialog

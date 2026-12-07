@@ -1,7 +1,7 @@
 import React from "react"
 import { Button } from "../../components/ui/button"
 import { Modal } from "../../components/ui/Modal"
-import { SparklesIcon } from "@heroicons/react/20/solid"
+import { SparklesIcon, TrashIcon } from "@heroicons/react/20/solid"
 import {
   Select,
   SelectContent,
@@ -36,6 +36,8 @@ interface FilterDialogProps {
   onClose: () => void
   onFilterCodeChange: (code: string) => void
   onApply: (code: string) => void
+  /** When provided, shows a "Remove function" button that clears the applied filter function */
+  onRemove?: () => void
 }
 
 const FilterFunctionCodeHistoryKey = "filterFunctionCodeHistory"
@@ -67,6 +69,7 @@ const FilterDialog: React.FC<FilterDialogProps> = ({
   onClose,
   onFilterCodeChange,
   onApply,
+  onRemove,
 }) => {
   const filterParamsLib = React.useMemo(
     () => buildFilterParamsLib(headerRow, columnValueCounts),
@@ -303,10 +306,16 @@ return rowIndex < ${topX}`)
           </div>
         ) : (
           <div className="">
-            <span className="">Matching rows: </span>
+            <span className="">Matching rows after filter: </span>
             <span className="font-bold">
               {filterValidationResult.matchingRowsCount}
             </span>
+            {displayedData.length > 0 && (
+              <span>
+                {" "}
+                of {displayedData.length.toLocaleString()} ({((filterValidationResult.matchingRowsCount / displayedData.length) * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })}%)
+              </span>
+            )}
             {filterValidationResult.rowError && (
               <div className="text-red-600 font-medium">
                 {filterValidationResult.rowError}
@@ -326,6 +335,17 @@ return rowIndex < ${topX}`)
           </Button>
         )}
         <div className="flex justify-end gap-4 mt-4">
+          {onRemove && (
+            <Button
+              data-testid="btnFilterRemove"
+              variant="ghost"
+              className="mr-auto -ml-4"
+              onPointerDown={onRemove}
+            >
+              <TrashIcon className="w-4 h-4 mr-1" />
+              Remove function
+            </Button>
+          )}
           <Button
             data-testid="btnFilterCancel"
             variant="ghost"
