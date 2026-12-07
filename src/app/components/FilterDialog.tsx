@@ -36,6 +36,8 @@ interface FilterDialogProps {
   onClose: () => void
   onFilterCodeChange: (code: string) => void
   onApply: (code: string) => void
+  /** When provided, shows a "Remove function" button that clears the applied filter function */
+  onRemove?: () => void
 }
 
 const FilterFunctionCodeHistoryKey = "filterFunctionCodeHistory"
@@ -67,6 +69,7 @@ const FilterDialog: React.FC<FilterDialogProps> = ({
   onClose,
   onFilterCodeChange,
   onApply,
+  onRemove,
 }) => {
   const filterParamsLib = React.useMemo(
     () => buildFilterParamsLib(headerRow, columnValueCounts),
@@ -326,6 +329,16 @@ return rowIndex < ${topX}`)
           </Button>
         )}
         <div className="flex justify-end gap-4 mt-4">
+          {onRemove && (
+            <Button
+              data-testid="btnFilterRemove"
+              variant="ghost"
+              className="mr-auto"
+              onPointerDown={onRemove}
+            >
+              Remove function
+            </Button>
+          )}
           <Button
             data-testid="btnFilterCancel"
             variant="ghost"
