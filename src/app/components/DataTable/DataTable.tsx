@@ -493,7 +493,8 @@ export const DataTable = (props: {
     props.headerRow.some(
       (name, i) => i !== popoverColumnIndex && name === renameTrimmed,
     )
-  const renameChanged = renameTrimmed !== props.headerRow[popoverColumnIndex ?? -1]
+  const renameChanged =
+    renameTrimmed !== props.headerRow[popoverColumnIndex ?? -1]
 
   const commitRename = () => {
     if (!renameTrimmed || popoverColumnIndex == null) return
@@ -504,7 +505,10 @@ export const DataTable = (props: {
       setRenameModalOpen(false)
       return
     }
-    props.onColumnRename({ columnIndex: popoverColumnIndex, newName: renameTrimmed })
+    props.onColumnRename({
+      columnIndex: popoverColumnIndex,
+      newName: renameTrimmed,
+    })
     setRenameModalOpen(false)
   }
 
@@ -609,7 +613,10 @@ export const DataTable = (props: {
               }}
             />
             {renameIsDuplicate && (
-              <p className="mt-1 text-xs text-red-600" data-testid="renameDuplicateError">
+              <p
+                className="mt-1 text-xs text-red-600"
+                data-testid="renameDuplicateError"
+              >
                 A column with this name already exists.
               </p>
             )}

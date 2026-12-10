@@ -146,8 +146,12 @@ test(`Renaming a column FIRST, then adding a transformer column after an earlier
   await page.getByTestId("btnTransformApply").click()
 
   // After the insertion at index 1: Name Trans=2, Years (shifted)=3
-  await expect(page.getByTestId("header_2_Name Trans")).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByTestId("header_3_Years")).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId("header_2_Name Trans")).toBeVisible({
+    timeout: 15_000,
+  })
+  await expect(page.getByTestId("header_3_Years")).toBeVisible({
+    timeout: 15_000,
+  })
   await expect(page.getByTestId("header_2_Name Trans")).toContainText(
     "Name Trans",
   )

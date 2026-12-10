@@ -255,7 +255,10 @@ export default function Home() {
       // setDisplayedData(event.data.displayedData)
       setDisplayedDataFiltered(
         event.data.displayedDataFiltered.map((row) =>
-          createRowProxy(row, event.data.proxyHeader ?? event.data.displayedHeader),
+          createRowProxy(
+            row,
+            event.data.proxyHeader ?? event.data.displayedHeader,
+          ),
         ),
       )
       setColumnInfos(event.data.columnInfos)
@@ -1221,9 +1224,7 @@ export default function Home() {
       // NOTE: proxies keep the ORIGINAL header names — user code addresses
       // columns by original name; renames are display-level only.
       setDisplayedDataFiltered(
-        displayedDataFiltered.map((row) =>
-          createRowProxy(row, headerRow),
-        ),
+        displayedDataFiltered.map((row) => createRowProxy(row, headerRow)),
       )
       setColumnInfos(columnInfos)
       // Sync the flag with the worker branch's onmessage. Without this, a stale
@@ -2222,9 +2223,7 @@ export default function Home() {
                                   ([indexStr, newName]) => {
                                     const index = Number(indexStr)
                                     return [
-                                      index > e.columnIndex
-                                        ? index + 1
-                                        : index,
+                                      index > e.columnIndex ? index + 1 : index,
                                       newName,
                                     ]
                                   },
