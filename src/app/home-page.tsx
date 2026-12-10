@@ -149,6 +149,13 @@ export default function Home() {
   const [dataIncludesHeaderRow, setDataIncludesHeaderRow] =
     React.useState<boolean>(false)
   const [headerRow, setHeaderRow] = React.useState<Array<string>>([])
+  /** Column renames keyed by DISPLAYED column index. displayedHeader can be
+   * longer than headerRow (transformer-added columns splice in), so a rename
+   * must never be applied to headerRow by display index — the worker applies
+   * these after building displayedHeader. Reset on new file load. */
+  const [columnRenames, setColumnRenames] = React.useState<
+    Record<number, string>
+  >({})
   const [allRows, setAllRows] = React.useState<any[][]>([])
   const [filters, setFilters] = React.useState<Array<ColumnFilter>>([])
   const [transformers, setTransformers] = React.useState<Array<Transformer>>([])
@@ -225,6 +232,8 @@ export default function Home() {
       event: MessageEvent<{
         requestId: number
         displayedHeader: string[]
+        /** Header without renames — proxies must keep original names for user code */
+        proxyHeader?: string[]
         displayedDataFiltered: any[][]
         columnInfos: ColumnInfos[]
       }>,
@@ -246,7 +255,7 @@ export default function Home() {
       // setDisplayedData(event.data.displayedData)
       setDisplayedDataFiltered(
         event.data.displayedDataFiltered.map((row) =>
-          createRowProxy(row, event.data.displayedHeader),
+          createRowProxy(row, event.data.proxyHeader ?? event.data.displayedHeader),
         ),
       )
       setColumnInfos(event.data.columnInfos)
@@ -287,9 +296,17 @@ export default function Home() {
         sortSetting: null,
         appliedFilterFunctionCode: null,
         skipColumnInfos: true,
+        renames: columnRenames,
       })
     }, 1)
-  }, [exportDialogOpen, transformers, allRows, headerRow, searchOptions])
+  }, [
+    exportDialogOpen,
+    transformers,
+    allRows,
+    headerRow,
+    searchOptions,
+    columnRenames,
+  ])
 
   // Handle Cmd/Ctrl + K to focus search field
   useEffect(() => {
@@ -815,6 +832,7 @@ export default function Home() {
       setCurrentFile(null)
       setHeaderRow([])
       setAllRows([])
+      setColumnRenames({})
 
       setParsingState("initial")
       return
@@ -823,6 +841,7 @@ export default function Home() {
     setCurrentFile(file)
     setHeaderRow(headerRow)
     setAllRows(data)
+    setColumnRenames({})
 
     // Set displayed data from raw data to display something immediately (will be updated after background calculation finishes)
     setDisplayedHeader(headerRow)
@@ -1163,11 +1182,25 @@ export default function Home() {
           searchOptions,
           sortSetting,
           appliedFilterFunctionCode,
+          renames: columnRenames,
         })
       }, 1)
     } else {
       // For simple cases do filtering in main thread (todo: also limit for non-large files?)
       // No user-space code in this branch, so filtering/counting runs on plain arrays (proxies would add per-cell overhead)
+      // No renames: keep the original reference (downstream memoization keys
+      // off header identity); otherwise apply the rename map by display index.
+      const displayedHeaderWithRenames =
+        Object.keys(columnRenames).length === 0
+          ? headerRow
+          : Object.entries(columnRenames).reduce(
+              (acc, [indexStr, newName]) => {
+                const index = Number(indexStr)
+                if (index >= 0 && index < acc.length) acc[index] = newName
+                return acc
+              },
+              [...headerRow],
+            )
       const displayedDataFiltered = applyFilters(
         allRows,
         headerRow,
@@ -1178,11 +1211,19 @@ export default function Home() {
         appliedFilterFunctionCode,
       )
 
-      const columnInfos = countValues(headerRow, allRows, displayedDataFiltered)
-      setDisplayedHeader(headerRow)
+      const columnInfos = countValues(
+        displayedHeaderWithRenames,
+        allRows,
+        displayedDataFiltered,
+      )
+      setDisplayedHeader(displayedHeaderWithRenames)
       // Wrap rows only once afterwards to still allow access by header name in user code (e.g. FreeQuery)
+      // NOTE: proxies keep the ORIGINAL header names — user code addresses
+      // columns by original name; renames are display-level only.
       setDisplayedDataFiltered(
-        displayedDataFiltered.map((row) => createRowProxy(row, headerRow)),
+        displayedDataFiltered.map((row) =>
+          createRowProxy(row, headerRow),
+        ),
       )
       setColumnInfos(columnInfos)
       // Sync the flag with the worker branch's onmessage. Without this, a stale
@@ -1199,6 +1240,7 @@ export default function Home() {
     searchOptions,
     sortSetting,
     appliedFilterFunctionCode,
+    columnRenames,
   ])
 
   // const displayedData = useMemo(() => {
@@ -1471,6 +1513,9 @@ export default function Home() {
       setSearchOptions(transformerImport.searchOptions || defaultSearchOptions)
       setHiddenColumns(transformerImport.hiddenColumns || [])
       setSortSetting(transformerImport.sortSetting || null)
+      // Renames are keyed by display index of the file they were made on —
+      // an imported transformer set may target a different file entirely.
+      setColumnRenames({})
 
       toast({
         title: "Transformer applied",
@@ -1833,6 +1878,10 @@ export default function Home() {
                           }
                           checked={dataIncludesHeaderRow}
                           onCheckedChange={(checked) => {
+                            // Column renames are keyed by display index and
+                            // tied to the previous header row's identity —
+                            // regenerating headers invalidates them.
+                            setColumnRenames({})
                             const longestRowLength = maxBy(
                               allRows,
                               (d) => d.length,
@@ -2106,6 +2155,23 @@ export default function Home() {
                         columnInfos={columnInfos}
                         hiddenColumns={hiddenColumns}
                         sortSetting={sortSetting}
+                        onColumnRename={(e) => {
+                          // Keyed by DISPLAY index: displayedHeader can be
+                          // longer than headerRow (transformer-added columns),
+                          // so headerRow must never be indexed by the display
+                          // position. The worker applies the renames when it
+                          // rebuilds displayedHeader; the direct update here is
+                          // only for immediate visual feedback.
+                          setColumnRenames((r) => ({
+                            ...r,
+                            [e.columnIndex]: e.newName,
+                          }))
+                          setDisplayedHeader((h) =>
+                            h.map((n, i) =>
+                              i === e.columnIndex ? e.newName : n,
+                            ),
+                          )
+                        }}
                         onSortingChange={(e) => {
                           if (e.sortOrder !== "unsorted") {
                             setSortSetting(e as SortSetting)
@@ -2146,6 +2212,23 @@ export default function Home() {
                             setHiddenColumns(
                               hiddenColumns.map((i) =>
                                 i > e.columnIndex ? i + 1 : i,
+                              ),
+                            )
+                            // Column renames are keyed by display index too:
+                            // same shift rule as hiddenColumns above.
+                            setColumnRenames(
+                              Object.fromEntries(
+                                Object.entries(columnRenames).map(
+                                  ([indexStr, newName]) => {
+                                    const index = Number(indexStr)
+                                    return [
+                                      index > e.columnIndex
+                                        ? index + 1
+                                        : index,
+                                      newName,
+                                    ]
+                                  },
+                                ),
                               ),
                             )
                             setOpenAccordions(

@@ -25,6 +25,7 @@ addEventListener(
       appliedFilterFunctionCode,
       requestId,
       skipColumnInfos,
+      renames,
     } = event.data
 
     // console.log("DisplayedDataWorker received:", event.data)
@@ -51,10 +52,18 @@ addEventListener(
       })
       .filter((t): t is CompiledTransformer => t !== null)
 
-    const displayedHeader = getDisplayedHeader(headerRow, _transformers)
+    const displayedHeader = getDisplayedHeader(
+      headerRow,
+      _transformers,
+      renames,
+    )
+    // User code (transformers, filters, free queries) addresses columns by the
+    // ORIGINAL header names — documented in the prompts. Renames must therefore
+    // exist only in the header used for display/exports, never in the proxies.
+    const unrenamedHeader = getDisplayedHeader(headerRow, _transformers)
 
     // Allow access via headerName in subsequent code (esp. user functions)
-    const _allRows = allRows.map((row) => createRowProxy(row, displayedHeader))
+    const _allRows = allRows.map((row) => createRowProxy(row, unrenamedHeader))
 
     // Pre-transform cell values, captured lazily by applyTransformer the
     // first time a transformer touches a (row, column) cell, so the 6th arg
@@ -70,13 +79,13 @@ addEventListener(
     const displayedData = applyTransformer(
       _allRows,
       _transformers,
-      displayedHeader,
+      unrenamedHeader,
       originals,
     )
 
     const displayedDataFiltered = applyFilters(
       displayedData,
-      displayedHeader,
+      unrenamedHeader,
       filters,
       search,
       searchOptions,
@@ -96,6 +105,9 @@ addEventListener(
     postMessage({
       requestId, // Echoed back so the main thread can ignore stale responses
       displayedHeader,
+      // Headers WITHOUT renames, for building row proxies in the main thread:
+      // user code addresses columns by their original names.
+      proxyHeader: unrenamedHeader,
       // displayedData,
       displayedDataFiltered,
       columnInfos,
@@ -164,6 +176,7 @@ function applyTransformer(
 function getDisplayedHeader(
   headerRow: string[],
   transformers: CompiledTransformer[],
+  renames: Record<number, string> = {},
 ) {
   const transformedHeaderRow = cloneDeep(headerRow)
   for (const transformer of transformers) {
@@ -174,6 +187,15 @@ function getDisplayedHeader(
         transformer.newColumnName ||
           headerRow[transformer.columnIndex] + "_NEW",
       )
+    }
+  }
+  // Column renames are keyed by DISPLAYED index: displayedHeader can be longer
+  // than headerRow (transformer-added columns), so an index into displayedHeader
+  // must never be applied to headerRow directly.
+  for (const [indexStr, newName] of Object.entries(renames)) {
+    const index = Number(indexStr)
+    if (index >= 0 && index < transformedHeaderRow.length) {
+      transformedHeaderRow[index] = newName
     }
   }
   return transformedHeaderRow
@@ -191,6 +213,8 @@ export interface DisplayedDataWorkerInput {
   requestId: number
   /** Skips the expensive countValues pass for requests that only need rows (e.g. export) */
   skipColumnInfos?: boolean
+  /** Column renames keyed by DISPLAYED column index (see getDisplayedHeader) */
+  renames?: Record<number, string>
 }
 
 interface CompiledTransformer extends Transformer {
