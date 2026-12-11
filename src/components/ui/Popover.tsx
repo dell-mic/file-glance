@@ -18,6 +18,7 @@ interface MenuItem {
   icon: React.ReactElement
   onSelect: () => void
   disabled?: boolean
+  title?: string
 }
 
 interface MenuPopoverProps extends Omit<PopoverProps, "children"> {
@@ -138,6 +139,7 @@ export const MenuPopover: React.FC<MenuPopoverProps> = (props) => {
                   key={mi}
                   data-testid={`menuEntry-${menuEntry.text}`}
                   disabled={menuEntry.disabled}
+                  title={menuEntry.title}
                   className={`flex items-center w-full text-sm text-left py-2 pl-2 pr-4 whitespace-nowrap ${
                     menuEntry.disabled
                       ? "text-gray-400 cursor-not-allowed"

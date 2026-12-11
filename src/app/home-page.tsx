@@ -57,7 +57,12 @@ import {
 import { cn } from "@/lib/utils"
 import { extractZipFile } from "@/utils/zipExtractor"
 
-import { description, title } from "@/constants"
+import {
+  clipboardAvailable,
+  clipboardUnavailableHint,
+  description,
+  title,
+} from "@/constants"
 import { ArchiveBoxArrowDownIcon as ArchiveBoxArrowDownIconSolid } from "@heroicons/react/24/solid"
 import { MenuPopover } from "../components/ui/Popover"
 import { useToast } from "@/hooks/use-toast"
@@ -1630,6 +1635,8 @@ export default function Home() {
     [
       {
         text: "Copy as TSV",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentCheckIcon />,
         onSelect: async () => {
           navigator.clipboard.writeText(
@@ -1647,6 +1654,8 @@ export default function Home() {
       },
       {
         text: "Copy as Markdown",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentCheckIcon />,
         onSelect: async () => {
           await navigator.clipboard.writeText(
@@ -1695,6 +1704,8 @@ export default function Home() {
       },
       {
         text: "Share Link",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ShareIcon />,
         onSelect: async () => {
           const project = exportProject()
