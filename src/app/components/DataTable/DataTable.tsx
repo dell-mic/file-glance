@@ -24,6 +24,7 @@ import { Input } from "../../../components/ui/input"
 import useWindowDimensions from "../../../hooks/useWindowDimensions"
 import { Row, StickyRow } from "./VirtualizedList"
 import { useToast } from "@/hooks/use-toast"
+import { clipboardAvailable, clipboardUnavailableHint } from "@/constants"
 import {
   getScrollbarWidth,
   SortSetting,
@@ -415,12 +416,16 @@ export const DataTable = (props: {
       {
         text: "Copy column name",
         icon: <ClipboardDocumentCheckIcon />,
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         onSelect: () => {
           navigator.clipboard.writeText(props.headerRow[popoverColumnIndex!])
         },
       },
       {
         text: "Copy values",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentListIcon />,
         onSelect: async () => {
           await navigator.clipboard.writeText(
@@ -433,6 +438,8 @@ export const DataTable = (props: {
       },
       {
         text: "Copy values (unique)",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentListIcon />,
         onSelect: async () => {
           const colValues = props.rows.map((row) => row[popoverColumnIndex!])
@@ -447,6 +454,8 @@ export const DataTable = (props: {
       },
       {
         text: "Copy values (unique, JS array)",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentListIcon />,
         onSelect: async () => {
           const colValues = props.rows.map((row) => row[popoverColumnIndex!])

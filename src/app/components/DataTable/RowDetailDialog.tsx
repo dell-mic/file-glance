@@ -11,6 +11,7 @@ import { Modal } from "@/components/ui/Modal"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { useToast } from "@/hooks/use-toast"
+import { clipboardAvailable, clipboardUnavailableHint } from "@/constants"
 import {
   rowToJson,
   rowToKeyValuePairs,
@@ -159,8 +160,14 @@ const RowDetailDialog: React.FC<RowDetailDialogProps> = ({
                 <div
                   data-testid={`rowDetailCopy_${columnIndex}_${header}`}
                   className="flex items-start gap-1 cursor-pointer"
-                  title="Click to copy value"
-                  onPointerDown={() => copyValue(value)}
+                  title={
+                    clipboardAvailable
+                      ? "Click to copy value"
+                      : clipboardUnavailableHint
+                  }
+                  onPointerDown={() => {
+                    if (clipboardAvailable) copyValue(value)
+                  }}
                 >
                   <div
                     className={`text-base whitespace-pre-wrap break-all ${
@@ -183,6 +190,8 @@ const RowDetailDialog: React.FC<RowDetailDialogProps> = ({
             data-testid="btnRowCopyTsv"
             variant="outline"
             size="sm"
+            disabled={!clipboardAvailable}
+            title={clipboardAvailable ? undefined : clipboardUnavailableHint}
             onPointerDown={() => copyRow("tsv")}
           >
             Copy as TSV (for spreadsheets)
@@ -191,6 +200,8 @@ const RowDetailDialog: React.FC<RowDetailDialogProps> = ({
             data-testid="btnRowCopyJson"
             variant="outline"
             size="sm"
+            disabled={!clipboardAvailable}
+            title={clipboardAvailable ? undefined : clipboardUnavailableHint}
             onPointerDown={() => copyRow("json")}
           >
             Copy as JSON
@@ -199,6 +210,8 @@ const RowDetailDialog: React.FC<RowDetailDialogProps> = ({
             data-testid="btnRowCopyKv"
             variant="outline"
             size="sm"
+            disabled={!clipboardAvailable}
+            title={clipboardAvailable ? undefined : clipboardUnavailableHint}
             onPointerDown={() => copyRow("kv")}
           >
             Copy as Key: Value
