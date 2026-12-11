@@ -8,6 +8,7 @@ import {
   ClipboardDocumentListIcon,
   ArrowUpIcon,
   ArrowDownIcon,
+  PencilSquareIcon,
 } from "@heroicons/react/20/solid"
 
 import { CogIcon as CogIconMicro } from "@heroicons/react/16/solid"
@@ -17,9 +18,13 @@ import "./DataTable.css"
 
 import { ColumnInfos } from "../ValueInspector"
 import { MenuPopover } from "../../../components/ui/Popover"
+import { Modal } from "../../../components/ui/Modal"
+import { Button } from "../../../components/ui/button"
+import { Input } from "../../../components/ui/input"
 import useWindowDimensions from "../../../hooks/useWindowDimensions"
 import { Row, StickyRow } from "./VirtualizedList"
 import { useToast } from "@/hooks/use-toast"
+import { clipboardAvailable, clipboardUnavailableHint } from "@/constants"
 import {
   getScrollbarWidth,
   SortSetting,
@@ -70,6 +75,9 @@ export const DataTable = (props: {
   sortSetting: SortSetting | null
   onSortingChange: (e: SortEvent) => void
   onTransformerAdded: (e: TransformerAddedEvent) => void
+  /** Renaming edits the header row in place (the header is kept separately
+   * from the data rows, so no row/transform machinery is involved) */
+  onColumnRename: (e: { columnIndex: number; newName: string }) => void
   style?: React.CSSProperties
 }) => {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions()
@@ -265,6 +273,9 @@ export const DataTable = (props: {
   const [transformerFunctionCode, setTransformerFunctionCode] =
     React.useState<string>("")
 
+  const [renameModalOpen, setRenameModalOpen] = React.useState<boolean>(false)
+  const [renameValue, setRenameValue] = React.useState<string>("")
+
   const [targetType, setTargetType] = React.useState<"current" | "new">(
     "current",
   )
@@ -405,12 +416,16 @@ export const DataTable = (props: {
       {
         text: "Copy column name",
         icon: <ClipboardDocumentCheckIcon />,
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         onSelect: () => {
           navigator.clipboard.writeText(props.headerRow[popoverColumnIndex!])
         },
       },
       {
         text: "Copy values",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentListIcon />,
         onSelect: async () => {
           await navigator.clipboard.writeText(
@@ -423,6 +438,8 @@ export const DataTable = (props: {
       },
       {
         text: "Copy values (unique)",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentListIcon />,
         onSelect: async () => {
           const colValues = props.rows.map((row) => row[popoverColumnIndex!])
@@ -437,6 +454,8 @@ export const DataTable = (props: {
       },
       {
         text: "Copy values (unique, JS array)",
+        disabled: !clipboardAvailable,
+        title: clipboardAvailable ? undefined : clipboardUnavailableHint,
         icon: <ClipboardDocumentListIcon />,
         onSelect: async () => {
           const colValues = props.rows.map((row) => row[popoverColumnIndex!])
@@ -459,6 +478,14 @@ export const DataTable = (props: {
     ],
     [
       {
+        text: "Rename column",
+        icon: <PencilSquareIcon />,
+        onSelect: () => {
+          setRenameValue(props.headerRow[popoverColumnIndex!])
+          setRenameModalOpen(true)
+        },
+      },
+      {
         text: "Transform",
         icon: <CogIconMicro />,
         onSelect: () => {
@@ -468,6 +495,31 @@ export const DataTable = (props: {
       },
     ],
   ]
+
+  const renameTrimmed = renameValue.trim()
+  const renameIsDuplicate =
+    renameTrimmed !== "" &&
+    props.headerRow.some(
+      (name, i) => i !== popoverColumnIndex && name === renameTrimmed,
+    )
+  const renameChanged =
+    renameTrimmed !== props.headerRow[popoverColumnIndex ?? -1]
+
+  const commitRename = () => {
+    if (!renameTrimmed || popoverColumnIndex == null) return
+    // Renaming to the current name is a no-op; a duplicate name would make
+    // name-based lookups (row proxies, "Name: value" search) ambiguous and
+    // name-keyed exports lose one column's values.
+    if (renameIsDuplicate || !renameChanged) {
+      setRenameModalOpen(false)
+      return
+    }
+    props.onColumnRename({
+      columnIndex: popoverColumnIndex,
+      newName: renameTrimmed,
+    })
+    setRenameModalOpen(false)
+  }
 
   const handleKeyDown: React.KeyboardEventHandler = async (e) => {
     // The transform dialog is a portal: its key events bubble through the
@@ -548,6 +600,51 @@ export const DataTable = (props: {
             horizontal: "left",
           }}
         ></MenuPopover>
+      )}
+      {renameModalOpen && (
+        <Modal
+          id="renameColumnDialog"
+          open={renameModalOpen}
+          onClose={() => setRenameModalOpen(false)}
+        >
+          <div className="p-4">
+            <h2 className="m-auto text-2xl text-gray-700 mb-4">
+              Rename column
+            </h2>
+            <Input
+              autoFocus
+              data-testid="input-renameColumn"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing)
+                  commitRename()
+              }}
+            />
+            {renameIsDuplicate && (
+              <p
+                className="mt-1 text-xs text-red-600"
+                data-testid="renameDuplicateError"
+              >
+                A column with this name already exists.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 mt-4">
+              <Button
+                variant="outline"
+                onClick={() => setRenameModalOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={commitRename}
+                disabled={!renameTrimmed || renameIsDuplicate}
+              >
+                Rename
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
       {selectedRow !== null && (
         <RowDetailDialog

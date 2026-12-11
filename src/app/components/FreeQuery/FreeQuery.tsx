@@ -22,6 +22,7 @@ import MonacoEditor from "@/components/ui/MonacoEditor"
 import { defineThemes, getEditorTheme } from "@/components/ui/monacoThemes"
 import useDarkMode from "@/hooks/useDarkMode"
 import type { ColumnInfos } from "@/app/components/ValueInspector"
+import { clipboardAvailable, clipboardUnavailableHint } from "@/constants"
 
 interface FreeQueryProps {
   data: any[][]
@@ -122,8 +123,10 @@ export function FreeQuery({ data, headerRow, columnInfos }: FreeQueryProps) {
         <Button
           variant="ghost"
           size="icon"
-          title="Copy to clipboard"
-          disabled={noActualOutput}
+          title={
+            clipboardAvailable ? "Copy to clipboard" : clipboardUnavailableHint
+          }
+          disabled={noActualOutput || !clipboardAvailable}
           onClick={() => {
             if (!output) return
             navigator.clipboard.writeText(output)
