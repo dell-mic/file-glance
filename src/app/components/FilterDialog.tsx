@@ -33,6 +33,8 @@ interface FilterDialogProps {
   columnValueCounts: ColumnInfos[]
   headerRow: string[]
   displayedData: any[][]
+  /** Rows before the (already applied) filter function — the set the draft filter is previewed against */
+  preFilterRows: any[][]
   onClose: () => void
   onFilterCodeChange: (code: string) => void
   onApply: (code: string) => void
@@ -66,6 +68,7 @@ const FilterDialog: React.FC<FilterDialogProps> = ({
   columnValueCounts,
   headerRow,
   displayedData,
+  preFilterRows,
   onClose,
   onFilterCodeChange,
   onApply,
@@ -188,7 +191,7 @@ return rowIndex < ${topX}`)
       }
       const compiled = compileFilterCode(
         filterFunctionCode,
-        createRowProxy(displayedData[0] ?? [], headerRow),
+        createRowProxy(preFilterRows[0] ?? [], headerRow),
       )
       if (compiled.error) {
         setFilterValidationResult({
@@ -205,7 +208,7 @@ return rowIndex < ${topX}`)
         // applyFilterFunction treats them.
         let firstRowError: string | null = null
         let count = 0
-        displayedData.forEach((row, i) => {
+        preFilterRows.forEach((row, i) => {
           try {
             if (compiled.filter!(createRowProxy(row, headerRow), i, cache)) {
               count++
@@ -224,13 +227,13 @@ return rowIndex < ${topX}`)
     }, 500)
 
     return () => clearTimeout(handler)
-  }, [aiGenerating, filterFunctionCode, displayedData, headerRow])
+  }, [aiGenerating, filterFunctionCode, preFilterRows, headerRow])
 
   const validationError =
     !aiGenerating && filterValidationResult.code === filterFunctionCode
       ? (filterValidationResult.error ??
         filterValidationResult.rowError ??
-        (displayedData.length > 0 &&
+        (preFilterRows.length > 0 &&
         filterValidationResult.matchingRowsCount === 0
           ? "Filter matched 0 rows"
           : null))
@@ -310,10 +313,16 @@ return rowIndex < ${topX}`)
             <span className="font-bold">
               {filterValidationResult.matchingRowsCount}
             </span>
-            {displayedData.length > 0 && (
+            {preFilterRows.length > 0 && (
               <span>
                 {" "}
-                of {displayedData.length.toLocaleString()} ({((filterValidationResult.matchingRowsCount / displayedData.length) * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })}%)
+                of {preFilterRows.length.toLocaleString()} (
+                {(
+                  (filterValidationResult.matchingRowsCount /
+                    preFilterRows.length) *
+                  100
+                ).toLocaleString(undefined, { maximumFractionDigits: 1 })}
+                %)
               </span>
             )}
             {filterValidationResult.rowError && (

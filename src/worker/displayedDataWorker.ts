@@ -6,6 +6,7 @@ import {
   Transformer,
   countValues,
   applyFilters,
+  applyUserFilterFunction,
   SearchOptions,
 } from "@/utils"
 import { cloneDeep } from "lodash-es"
@@ -83,15 +84,37 @@ addEventListener(
       originals,
     )
 
-    const displayedDataFiltered = applyFilters(
+    // Rows the filter function will actually be applied to (after column
+    // filters/search/sort, before the filter function). The FilterDialog
+    // previews its draft filter against this set, so its "matching rows"
+    // total reflects rows before filtering, not the already-filtered output.
+    const rowsBeforeFilterFunction = applyFilters(
       displayedData,
       unrenamedHeader,
       filters,
       search,
       searchOptions,
       sortSetting,
-      appliedFilterFunctionCode,
-    ).map((_) => Array.from(_)) // Unwrap proxied data again, otherwise can't be cloned/transferred from worker thread
+      null,
+    )
+
+    let displayedDataFiltered = rowsBeforeFilterFunction
+    if (appliedFilterFunctionCode) {
+      displayedDataFiltered = applyUserFilterFunction(
+        rowsBeforeFilterFunction,
+        displayedData[0],
+        appliedFilterFunctionCode,
+      )
+    }
+
+    const displayedDataFilteredUnwrapped = displayedDataFiltered.map(
+      (_) => Array.from(_), // Unwrap proxied data again, otherwise can't be cloned/transferred from worker thread
+    )
+    // Only sent when a filter function is applied — otherwise the filtered
+    // rows already are the pre-filter set (same array, skip the extra copy)
+    const rowsBeforeFilterFunctionUnwrapped = appliedFilterFunctionCode
+      ? rowsBeforeFilterFunction.map((_) => Array.from(_))
+      : undefined
 
     const columnInfos = skipColumnInfos
       ? []
@@ -109,7 +132,8 @@ addEventListener(
       // user code addresses columns by their original names.
       proxyHeader: unrenamedHeader,
       // displayedData,
-      displayedDataFiltered,
+      displayedDataFiltered: displayedDataFilteredUnwrapped,
+      rowsBeforeFilterFunction: rowsBeforeFilterFunctionUnwrapped,
       columnInfos,
     })
   },

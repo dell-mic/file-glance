@@ -1378,6 +1378,26 @@ export function parseSearch(
     : { columnIndex: null, term: search }
 }
 
+/**
+ * Applies a user-provided filter function (`row, rowIndex, cache` => boolean)
+ * to rows. Rows erroring in user code count as non-matching. Returns `rows`
+ * unchanged if the code cannot be compiled.
+ */
+export function applyUserFilterFunction(
+  rows: any[][],
+  sampleRow: any[] | undefined,
+  code: string,
+) {
+  const compilationResult = compileFilterCode(code, sampleRow!)
+  const cache = {}
+  if (compilationResult.filter && !compilationResult.error) {
+    return rows.filter((row, i) =>
+      applyFilterFunction(row, i, compilationResult.filter!, cache),
+    )
+  }
+  return rows
+}
+
 export function applyFilters(
   displayedData: any[][],
   displayedHeader: string[],
@@ -1492,16 +1512,11 @@ export function applyFilters(
 
   // Apply filter function if set
   if (appliedFilterFunctionCode) {
-    const compilationResult = compileFilterCode(
-      appliedFilterFunctionCode,
+    filteredData = applyUserFilterFunction(
+      filteredData,
       displayedData[0],
+      appliedFilterFunctionCode,
     )
-    const cache = {}
-    if (compilationResult.filter && !compilationResult.error) {
-      filteredData = filteredData.filter((row, i) =>
-        applyFilterFunction(row, i, compilationResult.filter!, cache),
-      )
-    }
   }
 
   console.timeEnd("filterAndSorting")

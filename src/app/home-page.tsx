@@ -188,6 +188,11 @@ export default function Home() {
   const [displayedDataFiltered, setDisplayedDataFiltered] = React.useState<
     any[][]
   >([])
+  // Rows after transformers/column filters/search/sort but before the applied
+  // filter function — the set the FilterDialog previews its draft filter on.
+  // Null when no filter function is applied (filtered rows already are that).
+  const [displayedDataPreFilterFunc, setDisplayedDataPreFilterFunc] =
+    React.useState<any[][] | null>(null)
   const [columnInfos, setColumnInfos] = React.useState<ColumnInfos[]>([])
 
   const [filterDialogOpen, setFilterDialogOpen] = React.useState(false)
@@ -240,6 +245,7 @@ export default function Home() {
         /** Header without renames — proxies must keep original names for user code */
         proxyHeader?: string[]
         displayedDataFiltered: any[][]
+        rowsBeforeFilterFunction?: any[][]
         columnInfos: ColumnInfos[]
       }>,
     ) => {
@@ -265,6 +271,13 @@ export default function Home() {
             event.data.proxyHeader ?? event.data.displayedHeader,
           ),
         ),
+      )
+      setDisplayedDataPreFilterFunc(
+        event.data.rowsBeforeFilterFunction
+          ? event.data.rowsBeforeFilterFunction.map((row) =>
+              createRowProxy(row, event.data.displayedHeader),
+            )
+          : null,
       )
       setColumnInfos(event.data.columnInfos)
       setCalculationInProgress(false)
@@ -1231,6 +1244,9 @@ export default function Home() {
       setDisplayedDataFiltered(
         displayedDataFiltered.map((row) => createRowProxy(row, headerRow)),
       )
+      // No filter function in this branch, so the filtered rows already are
+      // the pre-filter-function set
+      setDisplayedDataPreFilterFunc(null)
       setColumnInfos(columnInfos)
       // Sync the flag with the worker branch's onmessage. Without this, a stale
       // worker response (ignored by the requestId guard) could leave the flag
@@ -2047,6 +2063,9 @@ export default function Home() {
                           columnValueCounts={columnInfos}
                           headerRow={displayedHeader}
                           displayedData={displayedDataFiltered}
+                          preFilterRows={
+                            displayedDataPreFilterFunc ?? displayedDataFiltered
+                          }
                           onClose={() => {
                             setFilterDialogOpen(false)
                             // Make sure to always show current applied filter when re-opening first (last draft state can still be recovered from history if needed)
