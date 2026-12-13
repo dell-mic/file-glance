@@ -171,3 +171,30 @@ describe("buildGroupedBarData", () => {
     expect(groupedYValues).toEqual(["a"])
   })
 })
+
+describe("prototype-named group keys", () => {
+  const rows = [
+    ["constructor", 1, "__proto__"],
+    ["__proto__", 2, "constructor"],
+    ["constructor", 3, "other"],
+  ]
+
+  it("aggregatePivot groups 'constructor'/'__proto__' like any other key", () => {
+    const { chartData } = aggregatePivot(rows, 0, 1, "x", "y", "Sum")
+    expect(chartData).toContainEqual({ x: "constructor", y: 4 })
+    expect(chartData).toContainEqual({ x: "__proto__", y: 2 })
+  })
+
+  it("buildGroupedBarData counts 'constructor' x and y values", () => {
+    const { chartData } = buildGroupedBarData(
+      rows,
+      (r) => r[0],
+      (r) => r[2],
+      "x",
+    )
+    const ctor = chartData.find((d) => d.x === "constructor")!
+    expect(ctor["x"]).toBe("constructor")
+    expect(chartData).toHaveLength(2)
+    expect(chartData.find((d) => d.x === "__proto__")!["constructor"]).toBe(1)
+  })
+})

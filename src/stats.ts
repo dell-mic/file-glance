@@ -248,7 +248,9 @@ export function aggregatePivot(
   yFieldName: string,
   aggregation: Aggregation,
 ): PivotAggregationResult {
-  const groups: Record<string, any[]> = {}
+  // Null-prototype: group keys like "constructor"/"__proto__" must not
+  // resolve via the prototype chain
+  const groups: Record<string, any[]> = Object.create(null)
   for (const row of rows) {
     const _row =
       typeof row[yIndex] === "bigint"
@@ -349,7 +351,7 @@ export function buildGroupedBarData(
     return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0
   })
 
-  const xGroups: Record<string, Record<string, number>> = {}
+  const xGroups: Record<string, Record<string, number>> = Object.create(null)
   for (const row of rows) {
     const x = xAccessor(row)
     const y = yAccessor(row)
@@ -359,7 +361,7 @@ export function buildGroupedBarData(
     const yKey = String(y)
     let bucket = xGroups[xKey]
     if (!bucket) {
-      bucket = {}
+      bucket = Object.create(null) as Record<string, number>
       xGroups[xKey] = bucket
     }
     bucket[yKey] = (bucket[yKey] ?? 0) + 1
