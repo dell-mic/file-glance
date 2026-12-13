@@ -13,6 +13,7 @@ import { ColumnInfos, ValuesInspector } from "./components/ValueInspector"
 import { FileChooser } from "./components/FileChooser"
 import FilterDialog from "./components/FilterDialog"
 import ExportDialog from "./components/ExportDialog"
+import TransformersPanel from "./components/TransformersPanel"
 import FilterExplanation from "./components/FilterExplanation"
 import { ThemeToggle } from "./components/ThemeToggle"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -55,6 +56,12 @@ import {
   isMacOS,
 } from "@/utils"
 import { cn } from "@/lib/utils"
+import {
+  removeAllTransformers,
+  removeTransformer,
+  spliceRemovedColumns,
+  TransformerRemovalResult,
+} from "@/transformerUtils"
 import { extractZipFile } from "@/utils/zipExtractor"
 
 import {
@@ -224,6 +231,9 @@ export default function Home() {
   // Separate negative id space for on-demand export requests (all rows after
   // transformers, before filters); 0 = no pending request
   const exportRequestIdRef = useRef(0)
+  // Monotonic source for export request ids, so an id is never reused after
+  // a pending request was invalidated (e.g. all transformers removed)
+  const exportRequestCounterRef = useRef(0)
   const [transformedAllRows, setTransformedAllRows] = React.useState<any[][]>(
     [],
   )
@@ -300,10 +310,14 @@ export default function Home() {
       return
     }
     if (!transformers.length) {
+      // Invalidate a request still in flight from before the last transformer
+      // was removed — its transformed rows must not overwrite these
+      exportRequestIdRef.current = 0
       setTransformedAllRows(allRows)
       return
     }
-    const requestId = (exportRequestIdRef.current -= 1)
+    const requestId = (exportRequestCounterRef.current -= 1)
+    exportRequestIdRef.current = requestId
     // Deferred like the normal path to avoid UI lag from serializing large data
     setTimeout(() => {
       displayedDataWorkerRef.current?.postMessage({
@@ -1158,6 +1172,50 @@ export default function Home() {
       newColFilter,
     ].filter((f) => f.filterValues.length)
     setFilters(updatedFilters)
+  }
+
+  /** Applies the inverse of onTransformerAdded to all index-keyed state. The
+   * recalculation effect below then picks the worker or main-thread branch
+   * (main thread once no transformers / filter function remain). */
+  function applyTransformerRemoval(result: TransformerRemovalResult) {
+    setTransformers(result.transformers)
+    setFilters(result.filters)
+    setHiddenColumns(result.hiddenColumns)
+    setOpenAccordions(result.openAccordions)
+    setSortSetting(result.sortSetting)
+    setColumnRenames(result.columnRenames)
+    if (result.removedColumns.length) {
+      // Immediate header/column feedback (like onColumnRename) so index-keyed
+      // UI doesn't pair the already shifted state with the stale header until
+      // the recalculation lands
+      setDisplayedHeader((h) => spliceRemovedColumns(h, result.removedColumns))
+      setColumnInfos((ci) =>
+        spliceRemovedColumns(ci, result.removedColumns).map((c, i) =>
+          c.columnIndex === i ? c : { ...c, columnIndex: i },
+        ),
+      )
+    }
+  }
+
+  const transformerViewState = () => ({
+    transformers,
+    filters,
+    hiddenColumns,
+    openAccordions,
+    sortSetting,
+    columnRenames,
+  })
+
+  function onTransformerRemove(transformerIndex: number) {
+    trackEvent("Transformer", "Remove")
+    applyTransformerRemoval(
+      removeTransformer(transformerViewState(), transformerIndex),
+    )
+  }
+
+  function onTransformersRemoveAll() {
+    trackEvent("Transformer", "RemoveAll")
+    applyTransformerRemoval(removeAllTransformers(transformerViewState()))
   }
 
   // // Update headerRow based on transformers
@@ -2056,6 +2114,12 @@ export default function Home() {
                         )}
                         <span className="ml-1 hidden 2xl:inline">Filter</span>
                       </Button>
+                      <TransformersPanel
+                        transformers={transformers}
+                        displayedHeader={displayedHeader}
+                        onRemove={onTransformerRemove}
+                        onRemoveAll={onTransformersRemoveAll}
+                      />
                       {filterDialogOpen && (
                         <FilterDialog
                           open={filterDialogOpen}
