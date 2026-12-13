@@ -1102,6 +1102,16 @@ export default function Home() {
     if (typeof window !== "undefined") {
       const hash = window.location.hash
       const StartHashContent = 3
+      // Truncated / corrupted links must not leave the app stuck in "parsing"
+      const onUrlDataError = (error: unknown) => {
+        console.error(error)
+        toast({
+          title: "Loading data from link failed",
+          description: "The link seems to be incomplete or corrupted.",
+          variant: "error",
+        })
+        setParsingState("initial")
+      }
       // console.log(hash)
       if (hash) {
         if (hash.startsWith("#d=")) {
@@ -1115,9 +1125,16 @@ export default function Home() {
           decoded = tryBase64Decode(data)
           // Otherwise assume URI encoded (as it is in hash part of URL that should be enough, decodeURIComponent it not required)
           if (!decoded) {
-            decoded = decodeURI(data)
+            try {
+              decoded = decodeURI(data)
+            } catch (error) {
+              onUrlDataError(error)
+              decoded = null
+            }
           }
-          parseText(decoded, "URL Data", true)
+          if (decoded !== null) {
+            parseText(decoded, "URL Data", true)
+          }
         } else if (hash.startsWith("#c=")) {
           trackEvent("UrlParse", "CompressedData")
 
@@ -1126,6 +1143,7 @@ export default function Home() {
             (decompressed) => {
               parseText(decompressed, "URL Data", true)
             },
+            onUrlDataError,
           )
         } else if (hash.startsWith("#p=")) {
           trackEvent("UrlParse", "Project")
@@ -1133,12 +1151,12 @@ export default function Home() {
 
           base64GzippedToString(hash.substring(StartHashContent)).then((p) => {
             importProject(p)
-          })
+          }, onUrlDataError)
         }
         history.replaceState(undefined, "", "#")
       }
     }
-  }, [importProject, parseText])
+  }, [importProject, parseText, toast])
 
   // console.log("dragging", dragging)
 
