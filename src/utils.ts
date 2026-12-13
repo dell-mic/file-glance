@@ -607,7 +607,9 @@ export function hasHeader(data: any[][]): boolean {
     if (valueAsStringFormatted(headerValue).length) {
       for (const line of data.slice(1, numRowsToCompare)) {
         const rowValue = line[headerIndex]
-        const headerPattern = normalizeString(headerValue)
+        const headerPattern = normalizeString(
+          valueAsStringFormatted(headerValue),
+        )
         const valuePattern = normalizeString(valueAsStringFormatted(rowValue))
         // pattern > 3 equals meaningful pattern, ie. not just alpha numeric
         if (uniq(headerPattern).length > 3 && valuePattern === headerPattern) {
@@ -850,12 +852,15 @@ export function generateHeaderRow(
   length: number,
   existing?: string[],
 ): string[] {
-  return Array.from(Array(length).keys()).map(
-    (i) =>
-      existing && existing[i]
-        ? existing[i]
-        : "col_" + `${i + 1}`.padStart(2, "0"), // Fill empty headers
-  )
+  return Array.from(Array(length).keys()).map((i) => {
+    const v: any = existing?.[i]
+    // Headers can come from typed cells (e.g. XLSX numbers/dates) — always
+    // return strings, and keep falsy-but-present values like 0 / false
+    if (v !== undefined && v !== null && v !== "") {
+      return v instanceof Date ? v.toISOString() : String(v)
+    }
+    return "col_" + `${i + 1}`.padStart(2, "0") // Fill empty headers
+  })
 }
 
 export async function compressString(

@@ -239,3 +239,16 @@ alexander.wilson@example.com,2025-01-14 13:02:00 +0100,,test files`
     expect(result).toBe(false)
   })
 })
+
+describe("hasHeader with typed (e.g. XLSX) cells", () => {
+  it("does not throw on numeric/date/boolean cells in the first row", () => {
+    expect(() =>
+      hasHeader([
+        ["Name", 2021, 2022, new Date(0), true],
+        ["a", 1, 2, new Date(1), false],
+        ["b", 3, 4, new Date(2), true],
+        ["c", 5, 6, new Date(3), false],
+      ]),
+    ).not.toThrow()
+  })
+})
