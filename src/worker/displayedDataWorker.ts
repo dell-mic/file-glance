@@ -9,7 +9,11 @@ import {
   applyUserFilterFunction,
   SearchOptions,
 } from "@/utils"
-import { cloneDeep } from "lodash-es"
+import {
+  applyTransformers,
+  getDisplayedHeader,
+  getTransformerExecutionOrder,
+} from "@/transformerUtils"
 
 addEventListener(
   "message",
@@ -66,23 +70,34 @@ addEventListener(
     // Allow access via headerName in subsequent code (esp. user functions)
     const _allRows = allRows.map((row) => createRowProxy(row, unrenamedHeader))
 
-    // Pre-transform cell values, captured lazily by applyTransformer the
-    // first time a transformer touches a (row, column) cell, so the 6th arg
-    // `originalValue` reflects the pristine value (before any transformer
-    // ran). Capture happens in *displayed* index space: eagerly copying
-    // pristine rows by `t.columnIndex` would misalign once an `asNewColumn`
-    // transformer splices a column in, since later transformers' indices are
-    // in shifted (displayed) space. Reused by countValues to populate
-    // `preTransformValue` per distinct value, which the transform preview
-    // uses as `originalValue` when validating user code.
+    // Pre-transform cell values, captured by applyTransformers the first time
+    // a transformer touches a (row, column) cell (in final displayed index
+    // space), so the 6th arg `originalValue` reflects the pristine value.
+    // Reused by countValues to populate `preTransformValue` per distinct
+    // value, which the transform preview uses as `originalValue`.
     const originals: any[][] = []
 
-    const displayedData = applyTransformer(
+    // Execution order honours name references to inserted columns computed by
+    // transformers that would otherwise run later (see transformerUtils.ts)
+    const executionOrder = getTransformerExecutionOrder(
+      _transformers,
+      unrenamedHeader,
+    )
+    if (executionOrder.cyclic.length) {
+      console.warn(
+        "Circular column references between transformers:",
+        executionOrder.cyclic,
+      )
+    }
+    console.time("applyTransformers")
+    const displayedData = applyTransformers(
       _allRows,
       _transformers,
       unrenamedHeader,
       originals,
+      executionOrder,
     )
+    console.timeEnd("applyTransformers")
 
     // Rows the filter function will actually be applied to (after column
     // filters/search/sort, before the filter function). The FilterDialog
@@ -138,92 +153,6 @@ addEventListener(
     })
   },
 )
-
-function applyTransformer(
-  allRows: any[][],
-  transformers: CompiledTransformer[],
-  displayedHeader: string[],
-  originals: any[][],
-) {
-  console.time("applyTransformer")
-
-  const transformedData = allRows
-
-  // if (!transformers.length) {
-  //   console.timeEnd("applyTransformer")
-  //   return transformedData
-  // }
-
-  if (transformers.length) {
-    for (const [rowIndex, row] of transformedData.entries()) {
-      for (const columnIndex of row.keys()) {
-        for (const transformer of transformers) {
-          if (transformer.columnIndex === columnIndex) {
-            // First touch of this cell: record its value before any
-            // transformer modifies it. Column iteration is ascending and
-            // `asNewColumn` splices happen at columnIndex + 1, so cells are
-            // always captured in final displayed index space, staying
-            // aligned with displayedData for countValues.
-            const originalRow = (originals[rowIndex] ??= [])
-            if (!(columnIndex in originalRow)) {
-              originalRow[columnIndex] = row[columnIndex]
-            }
-            let newValue
-            try {
-              newValue = transformer.transformer(
-                row[columnIndex],
-                columnIndex,
-                rowIndex,
-                displayedHeader[columnIndex],
-                transformedData,
-                originalRow[columnIndex],
-              )
-            } catch (err: any) {
-              console.error("Error while applying transformer:", err.toString())
-              newValue = err.toString()
-            }
-            if (transformer.asNewColumn) {
-              row.splice(columnIndex + 1, 0, newValue)
-            } else {
-              row[columnIndex] = newValue
-            }
-          }
-        }
-      }
-    }
-  }
-
-  console.timeEnd("applyTransformer")
-  return transformedData
-}
-
-function getDisplayedHeader(
-  headerRow: string[],
-  transformers: CompiledTransformer[],
-  renames: Record<number, string> = {},
-) {
-  const transformedHeaderRow = cloneDeep(headerRow)
-  for (const transformer of transformers) {
-    if (transformer.asNewColumn) {
-      transformedHeaderRow.splice(
-        transformer.columnIndex + 1,
-        0,
-        transformer.newColumnName ||
-          headerRow[transformer.columnIndex] + "_NEW",
-      )
-    }
-  }
-  // Column renames are keyed by DISPLAYED index: displayedHeader can be longer
-  // than headerRow (transformer-added columns), so an index into displayedHeader
-  // must never be applied to headerRow directly.
-  for (const [indexStr, newName] of Object.entries(renames)) {
-    const index = Number(indexStr)
-    if (index >= 0 && index < transformedHeaderRow.length) {
-      transformedHeaderRow[index] = newName
-    }
-  }
-  return transformedHeaderRow
-}
 
 export interface DisplayedDataWorkerInput {
   allRows: any[][]
