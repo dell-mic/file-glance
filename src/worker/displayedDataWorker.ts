@@ -9,7 +9,7 @@ import {
   applyUserFilterFunction,
   SearchOptions,
 } from "@/utils"
-import { cloneDeep } from "lodash-es"
+import { getDisplayedHeader } from "@/transformerUtils"
 
 addEventListener(
   "message",
@@ -195,34 +195,6 @@ function applyTransformer(
 
   console.timeEnd("applyTransformer")
   return transformedData
-}
-
-function getDisplayedHeader(
-  headerRow: string[],
-  transformers: CompiledTransformer[],
-  renames: Record<number, string> = {},
-) {
-  const transformedHeaderRow = cloneDeep(headerRow)
-  for (const transformer of transformers) {
-    if (transformer.asNewColumn) {
-      transformedHeaderRow.splice(
-        transformer.columnIndex + 1,
-        0,
-        transformer.newColumnName ||
-          headerRow[transformer.columnIndex] + "_NEW",
-      )
-    }
-  }
-  // Column renames are keyed by DISPLAYED index: displayedHeader can be longer
-  // than headerRow (transformer-added columns), so an index into displayedHeader
-  // must never be applied to headerRow directly.
-  for (const [indexStr, newName] of Object.entries(renames)) {
-    const index = Number(indexStr)
-    if (index >= 0 && index < transformedHeaderRow.length) {
-      transformedHeaderRow[index] = newName
-    }
-  }
-  return transformedHeaderRow
 }
 
 export interface DisplayedDataWorkerInput {
