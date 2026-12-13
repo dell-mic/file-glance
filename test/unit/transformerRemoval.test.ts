@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test"
 import {
   getDisplayedHeader,
   getInsertedColumnIndex,
+  getTransformerRemovalImpact,
   removeAllTransformers,
   removeTransformer,
   spliceRemovedColumns,
@@ -209,5 +210,67 @@ describe("getDisplayedHeader", () => {
       "C_NEW",
       "D",
     ])
+  })
+})
+
+describe("getTransformerRemovalImpact", () => {
+  const code = (t: Transformer, transformerFunctionCode: string) => ({
+    ...t,
+    transformerFunctionCode,
+  })
+
+  it("B on A's new column: removed with A, nothing left dangling", () => {
+    let state = addTransformer(baseState, asNew(1, "B2")) // col 2
+    state = addTransformer(state, inPlace(2)) // B edits B2
+    const unrenamed = getDisplayedHeader(header, state.transformers)
+    const impact = getTransformerRemovalImpact(state.transformers, unrenamed, 0)
+    expect(impact.cascade).toEqual([1])
+    expect(impact.nameReferences).toEqual([])
+    // Same set removeTransformer actually removes
+    expect(removeTransformer(state, 0).removedTransformerCount).toBe(2)
+  })
+
+  it("flags transformers / filter function reading A's column by name", () => {
+    let state = addTransformer(baseState, asNew(1, "B2"))
+    // On D, reads B2 through allRows — survives removal of A, would read undefined
+    state = addTransformer(
+      state,
+      code(inPlace(4), "allRows[rowIndex]['B2'] + value"),
+    )
+    state = addTransformer(state, code(inPlace(0), "allRows[rowIndex].B2x"))
+    const unrenamed = getDisplayedHeader(header, state.transformers)
+    const impact = getTransformerRemovalImpact(
+      state.transformers,
+      unrenamed,
+      0,
+      "row.B2 > 3",
+    )
+    expect(impact.cascade).toEqual([])
+    expect(impact.nameReferences).toEqual([1]) // not `.B2x`
+    expect(impact.filterFunctionReference).toBe(true)
+  })
+
+  it("ignores names still present in another column", () => {
+    let state = addTransformer(baseState, asNew(1, "C")) // duplicates C
+    state = addTransformer(state, code(inPlace(4), "row => allRows[0]['C']"))
+    const unrenamed = getDisplayedHeader(header, state.transformers)
+    const impact = getTransformerRemovalImpact(state.transformers, unrenamed, 0)
+    expect(impact.nameReferences).toEqual([])
+  })
+
+  it("flags later in-place transformers consuming an in-place result", () => {
+    let state = addTransformer(baseState, inPlace(2)) // A: on C
+    state = addTransformer(state, inPlace(2)) // B: on C, gets A's output
+    state = addTransformer(state, asNew(2, "C2")) // reads C after A, B
+    state = addTransformer(state, inPlace(0)) // unrelated
+    const unrenamed = getDisplayedHeader(header, state.transformers)
+    expect(
+      getTransformerRemovalImpact(state.transformers, unrenamed, 0)
+        .inputConsumers,
+    ).toEqual([1, 2])
+    expect(
+      getTransformerRemovalImpact(state.transformers, unrenamed, 1)
+        .inputConsumers,
+    ).toEqual([2])
   })
 })

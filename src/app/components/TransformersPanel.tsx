@@ -1,12 +1,18 @@
 import React from "react"
 import { BoltIcon } from "@heroicons/react/24/outline"
-import { TrashIcon, XMarkIcon } from "@heroicons/react/20/solid"
+import {
+  ExclamationTriangleIcon,
+  TrashIcon,
+  XMarkIcon,
+} from "@heroicons/react/20/solid"
 import { Button } from "@/components/ui/button"
 import { Popover } from "@/components/ui/Popover"
 import { cn } from "@/lib/utils"
 import type { Transformer } from "@/utils"
 import {
+  getDisplayedHeader,
   getInsertedColumnIndex,
+  getTransformerRemovalImpact,
   summarizeTransformerCode,
 } from "@/transformerUtils"
 
@@ -14,6 +20,9 @@ interface TransformersPanelProps {
   transformers: Transformer[]
   /** Current displayed header (incl. inserted columns and renames) */
   displayedHeader: string[]
+  /** Original header row (user code addresses columns by unrenamed names) */
+  headerRow: string[]
+  appliedFilterFunctionCode?: string | null
   onRemove: (transformerIndex: number) => void
   onRemoveAll: () => void
 }
@@ -25,6 +34,8 @@ interface TransformersPanelProps {
 const TransformersPanel: React.FC<TransformersPanelProps> = ({
   transformers,
   displayedHeader,
+  headerRow,
+  appliedFilterFunctionCode,
   onRemove,
   onRemoveAll,
 }) => {
@@ -33,6 +44,29 @@ const TransformersPanel: React.FC<TransformersPanelProps> = ({
   const handleClose = React.useCallback(() => setAnchorEl(null), [])
 
   if (!transformers.length) return null
+
+  const unrenamedHeader = getDisplayedHeader(headerRow, transformers)
+  const nums = (indices: number[]) =>
+    indices.map((i) => "#" + (i + 1)).join(", ")
+  /** Human-readable dependency warnings for removing transformer i */
+  const removalWarnings = (i: number) => {
+    const impact = getTransformerRemovalImpact(
+      transformers,
+      unrenamedHeader,
+      i,
+      appliedFilterFunctionCode,
+    )
+    const warnings: string[] = []
+    if (impact.cascade.length)
+      warnings.push(`Also removes ${nums(impact.cascade)} (on its column)`)
+    if (impact.inputConsumers.length)
+      warnings.push(`${nums(impact.inputConsumers)} use its output as input`)
+    if (impact.nameReferences.length)
+      warnings.push(`${nums(impact.nameReferences)} reference its column`)
+    if (impact.filterFunctionReference)
+      warnings.push("Filter function references its column")
+    return warnings
+  }
 
   const columnLabel = (index: number) =>
     displayedHeader[index] ?? `Column ${index + 1}`
@@ -96,6 +130,7 @@ const TransformersPanel: React.FC<TransformersPanelProps> = ({
             {transformers.map((t, i) => {
               const insertedColumn = getInsertedColumnIndex(transformers, i)
               const isNew = insertedColumn !== -1
+              const warnings = removalWarnings(i)
               return (
                 <li
                   key={i}
@@ -140,16 +175,26 @@ const TransformersPanel: React.FC<TransformersPanelProps> = ({
                     >
                       {summarizeTransformerCode(t.transformerFunctionCode)}
                     </code>
+                    {warnings.length > 0 && (
+                      <div
+                        className="flex items-start gap-1 text-xs text-amber-700"
+                        data-testid={`transformerWarning-${i}`}
+                      >
+                        <ExclamationTriangleIcon className="size-3.5 shrink-0 mt-px" />
+                        <span>{warnings.join(" · ")}</span>
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
                     className="shrink-0 rounded p-0.5 text-gray-400 hover:bg-gray-200 hover:text-gray-900"
                     data-testid={`btnRemoveTransformer-${i}`}
-                    title={
+                    title={[
                       isNew
                         ? "Remove transformer and its column (incl. transformers on that column)"
-                        : "Remove transformer"
-                    }
+                        : "Remove transformer",
+                      ...warnings,
+                    ].join("\n")}
                     aria-label={`Remove transformer ${i + 1}`}
                     onClick={() => {
                       // Close with the last entry (the button unmounts too)
