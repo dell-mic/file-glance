@@ -1578,11 +1578,12 @@ export default function Home() {
       // console.log(transformerExport)
 
       setTransformers(transformerImport.transformers || [])
-      if (transformerImport.filterFunction) {
-        setFilterFunctionCode(transformerImport.filterFunction)
-        setAppliedFilterFunctionCode(transformerImport.filterFunction)
-      }
+      // The import replaces the whole filter state, the filter function included
+      setFilterFunctionCode(transformerImport.filterFunction || "")
+      setAppliedFilterFunctionCode(transformerImport.filterFunction || null)
       setFilters(validateFiltersImport(transformerImport.filters))
+      // Keep the visible search input in sync with the applied search
+      setSearchInputValue(transformerImport.search || "")
       setSearch(transformerImport.search || "")
       setSearchOptions(transformerImport.searchOptions || defaultSearchOptions)
       setHiddenColumns(transformerImport.hiddenColumns || [])
