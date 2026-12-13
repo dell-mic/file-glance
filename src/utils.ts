@@ -1,6 +1,5 @@
 import * as jschardet from "jschardet"
 import {
-  set,
   uniq,
   isEqual,
   isNil,
@@ -236,13 +235,75 @@ export function jsonToTable(jsonArray: Array<any>): {
   return { data: rows, headerRow: header }
 }
 
+/**
+ * Path segments for a header that should be re-nested (the inverse of
+ * flattenObject's "a.b" keys), or null when the header is to be used as a
+ * plain key. Only clean dotted paths nest: no empty, whitespace-padded or
+ * purely numeric segments, so names like "No.", "Avg. price", "Version 2.0" or
+ * "Price [EUR]" stay intact.
+ */
+function nestedHeaderPath(header: string): string[] | null {
+  if (typeof header !== "string" || !header.includes(".")) return null
+  const segments = header.split(".")
+  for (const segment of segments) {
+    if (
+      segment === "" ||
+      segment.trim() !== segment ||
+      /^\d+$/.test(segment) ||
+      segment === "__proto__"
+    ) {
+      return null
+    }
+  }
+  return segments
+}
+
+function isPlainObject(v: any): boolean {
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+}
+
 export function tableToJson(data: any[][]) {
   const headerRow = data.shift()!
+  const paths = headerRow.map((h) => nestedHeaderPath(h))
   const output = []
-  for (const [, row] of data.entries()) {
-    const rowAsObject = {}
+  for (const row of data) {
+    const rowAsObject: Record<string, any> = {}
     for (const [columnIndex, value] of row.entries()) {
-      set(rowAsObject, headerRow[columnIndex], value)
+      const header = headerRow[columnIndex]
+      const path = paths[columnIndex]
+      let target: Record<string, any> | null = rowAsObject
+      if (path) {
+        // Walk/create the intermediate objects; on a conflict with an
+        // existing non-object value fall back to the flat key (no data loss)
+        for (let i = 0; i < path.length - 1 && target; i++) {
+          const existing: any = Object.hasOwn(target, path[i])
+            ? target[path[i]]
+            : undefined
+          if (existing === undefined) {
+            target[path[i]] = {}
+            target = target[path[i]]
+          } else if (isPlainObject(existing)) {
+            target = existing
+          } else {
+            target = null
+          }
+        }
+      }
+      if (path && target) {
+        Object.defineProperty(target, path[path.length - 1], {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      } else {
+        Object.defineProperty(rowAsObject, String(header), {
+          value,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
     }
     output.push(rowAsObject)
   }

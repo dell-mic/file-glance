@@ -403,8 +403,18 @@ export default function Home() {
 
         const maybeJson = tryParseJSONObject(project.data)
 
-        // For legacy reasons assume CSV if not valid JSON
-        if (!maybeJson) {
+        if (
+          (project.v ?? 1) >= 3 &&
+          Array.isArray(maybeJson) &&
+          Array.isArray(maybeJson[0])
+        ) {
+          // v3: data is [headerRow, ...rows] as arrays — column order and
+          // names are preserved exactly (index-based state stays aligned).
+          // Older versions (and external v2 producers) use an array of objects.
+          data = maybeJson.slice(1)
+          _headerRow = (maybeJson[0] ?? []).map((h: any) => String(h ?? ""))
+        } else if (!maybeJson) {
+          // For legacy reasons assume CSV if not valid JSON
           data = parseCSV(project.data, {
             delimiter: ExportDelimiter_v1,
             bom: true,
@@ -440,6 +450,10 @@ export default function Home() {
           data,
           false,
         )
+        // After setData (which resets renames for a new file)
+        if (project.columnRenames) {
+          setColumnRenames(project.columnRenames)
+        }
         toast({
           title: project.name + " loaded",
           description: data.length + " lines",
@@ -1469,10 +1483,14 @@ export default function Home() {
     getExportFileBase() + "." + newEnding
 
   const exportProject = (): ProjectExport => {
-    const project = {
-      v: 1,
+    const project: ProjectExport = {
+      v: 3,
       name: currentFile!.name!,
-      data: JSON.stringify(tableToJson([headerRow, ...allRows])),
+      // v3: plain arrays instead of objects — objects would reorder
+      // integer-like column names and re-nest dotted/bracketed ones, which
+      // misaligns all index-based state (filters, sort, hidden columns, ...)
+      data: JSON.stringify([headerRow, ...allRows]),
+      columnRenames,
       transformers: transformers.map((t) => omit(t, "transformer")),
       hiddenColumns: hiddenColumns,
       filters: filters,
@@ -2327,6 +2345,11 @@ interface ProjectExport {
   filterFunction?: string | null
   transformers?: Omit<Transformer, "transformer">[]
   sortSetting?: SortSetting | null
+  /** v3+: column renames keyed by displayed column index */
+  columnRenames?: Record<number, string>
 }
 
-interface TransformerExport extends Omit<ProjectExport, "data" | "name"> {}
+interface TransformerExport extends Omit<
+  ProjectExport,
+  "data" | "name" | "columnRenames"
+> {}
