@@ -235,3 +235,109 @@ export function summarizeTransformerCode(code: string, maxLength = 60) {
     ? singleLine.slice(0, maxLength - 1) + "…"
     : singleLine
 }
+
+export interface TransformerRemovalImpact {
+  /** Transformers removed together with it (they operate on its new column) */
+  cascade: number[]
+  /**
+   * Later transformers on the same column whose input is this (in-place)
+   * transformer's output — they stay, but receive different values
+   */
+  inputConsumers: number[]
+  /**
+   * Remaining transformers whose code mentions a removed column by name —
+   * after removal the row proxy yields `undefined` for that name
+   */
+  nameReferences: number[]
+  /** Whether the filter function mentions a removed column by name */
+  filterFunctionReference: boolean
+}
+
+/** Whether `code` plausibly references column `name` (quoted or `.name`) */
+function mentionsColumn(code: string, name: string) {
+  if (!name) return false
+  for (const q of ['"', "'", "`"]) {
+    if (code.includes(q + name + q)) return true
+  }
+  return (
+    /^[A-Za-z_$][\w$]*$/.test(name) &&
+    new RegExp("\\.\\s*" + name.replace(/\$/g, "\\$") + "(?![\\w$])").test(code)
+  )
+}
+
+/**
+ * What removing the transformer at `transformerIndex` affects, beyond the
+ * structural cascade handled by `removeTransformer`. Transformer code can
+ * depend on other transformers in ways removal can't repair (reading a column
+ * by name/index via `allRows`, or taking an earlier in-place result as input),
+ * so the UI warns about these instead of silently changing results.
+ *
+ * `unrenamedHeader` is the displayed header WITHOUT renames — the names user
+ * code addresses columns by. Name detection is a heuristic; references by
+ * numeric index can't be detected.
+ */
+export function getTransformerRemovalImpact(
+  transformers: Transformer[],
+  unrenamedHeader: string[],
+  transformerIndex: number,
+  filterFunctionCode?: string | null,
+): TransformerRemovalImpact {
+  const impact: TransformerRemovalImpact = {
+    cascade: [],
+    inputConsumers: [],
+    nameReferences: [],
+    filterFunctionReference: false,
+  }
+  const target = transformers[transformerIndex]
+  if (!target) return impact
+
+  // Structural cascade (same walk as removeTransformer, all indices in the
+  // current, pre-removal index space)
+  const removed = new Set<number>([transformerIndex])
+  const removedColumns = new Set<number>()
+  const queue = [transformerIndex]
+  while (queue.length) {
+    const j = queue.pop()!
+    const insertedColumn = getInsertedColumnIndex(transformers, j)
+    if (insertedColumn === -1) continue
+    removedColumns.add(insertedColumn)
+    for (let k = 0; k < transformers.length; k++) {
+      if (!removed.has(k) && transformers[k].columnIndex === insertedColumn) {
+        removed.add(k)
+        impact.cascade.push(k)
+        queue.push(k)
+      }
+    }
+  }
+  impact.cascade.sort((a, b) => a - b)
+
+  if (!target.asNewColumn) {
+    for (let k = transformerIndex + 1; k < transformers.length; k++) {
+      if (!removed.has(k) && transformers[k].columnIndex === target.columnIndex)
+        impact.inputConsumers.push(k)
+    }
+  }
+
+  // Only names that disappear entirely (a duplicate name would still resolve)
+  const remainingNames = new Set<string>()
+  const removedNames: string[] = []
+  for (let c = 0; c < unrenamedHeader.length; c++) {
+    if (removedColumns.has(c)) removedNames.push(unrenamedHeader[c])
+    else remainingNames.add(unrenamedHeader[c])
+  }
+  const goneNames = removedNames.filter((n) => !remainingNames.has(n))
+  if (goneNames.length) {
+    for (let k = 0; k < transformers.length; k++) {
+      if (removed.has(k)) continue
+      const code = transformers[k].transformerFunctionCode
+      if (goneNames.some((n) => mentionsColumn(code, n)))
+        impact.nameReferences.push(k)
+    }
+    if (filterFunctionCode) {
+      impact.filterFunctionReference = goneNames.some((n) =>
+        mentionsColumn(filterFunctionCode, n),
+      )
+    }
+  }
+  return impact
+}

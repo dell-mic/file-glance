@@ -2117,6 +2117,8 @@ export default function Home() {
                       <TransformersPanel
                         transformers={transformers}
                         displayedHeader={displayedHeader}
+                        headerRow={headerRow}
+                        appliedFilterFunctionCode={appliedFilterFunctionCode}
                         onRemove={onTransformerRemove}
                         onRemoveAll={onTransformersRemoveAll}
                       />
