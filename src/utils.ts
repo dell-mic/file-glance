@@ -161,23 +161,68 @@ export function buildRowTypeLib(
 
 // Cache header->index lookup per headers array so proxy access stays O(1) instead of O(headers) per cell access
 const headerIndexCache = new WeakMap<string[], Map<string, number>>()
+// Same, for a (headers, aliasHeaders) pair
+const aliasedHeaderIndexCache = new WeakMap<
+  string[],
+  WeakMap<string[], Map<string, number>>
+>()
 
-function getHeaderIndexMap(headers: string[]): Map<string, number> {
-  let map = headerIndexCache.get(headers)
-  if (!map) {
-    map = new Map()
-    // First occurrence wins, matching previous indexOf semantics (duplicate headers can occur)
-    for (const [i, h] of headers.entries()) {
+function buildHeaderIndexMap(
+  headers: string[],
+  aliasHeaders?: string[],
+): Map<string, number> {
+  const map = new Map<string, number>()
+  // First occurrence wins, matching previous indexOf semantics (duplicate headers can occur)
+  for (const [i, h] of headers.entries()) {
+    if (!map.has(h)) map.set(h, i)
+  }
+  // Aliases (e.g. renamed display names) only fill in names that are not
+  // already taken by an original header, so original names always win
+  if (aliasHeaders) {
+    for (const [i, h] of aliasHeaders.entries()) {
       if (!map.has(h)) map.set(h, i)
     }
-    headerIndexCache.set(headers, map)
   }
   return map
 }
 
-// Proxy wrapper for each row to allow access by header name
-export function createRowProxy(row: any[], headers: string[]) {
-  const indexByHeader = getHeaderIndexMap(headers)
+function getHeaderIndexMap(
+  headers: string[],
+  aliasHeaders?: string[],
+): Map<string, number> {
+  if (!aliasHeaders || aliasHeaders === headers) {
+    let map = headerIndexCache.get(headers)
+    if (!map) {
+      map = buildHeaderIndexMap(headers)
+      headerIndexCache.set(headers, map)
+    }
+    return map
+  }
+  let byAlias = aliasedHeaderIndexCache.get(headers)
+  if (!byAlias) {
+    byAlias = new WeakMap()
+    aliasedHeaderIndexCache.set(headers, byAlias)
+  }
+  let map = byAlias.get(aliasHeaders)
+  if (!map) {
+    map = buildHeaderIndexMap(headers, aliasHeaders)
+    byAlias.set(aliasHeaders, map)
+  }
+  return map
+}
+
+/**
+ * Proxy wrapper for each row to allow access by header name.
+ * `headers` are the names user code addresses columns by (the ORIGINAL
+ * names); `aliasHeaders` (e.g. the displayed header incl. renames) resolve as
+ * a fallback, so a renamed column is reachable under both names.
+ */
+export function createRowProxy(
+  row: any[],
+  headers: string[],
+  aliasHeaders?: string[],
+) {
+  const indexByHeader = getHeaderIndexMap(headers, aliasHeaders)
   return new Proxy(row, {
     get(target, prop) {
       // console.log(target, prop)

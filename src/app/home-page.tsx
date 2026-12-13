@@ -184,6 +184,9 @@ export default function Home() {
   const [displayedHeader, setDisplayedHeader] = React.useState<Array<string>>(
     [],
   )
+  // Header WITHOUT renames: the names user code (filter function, free
+  // query) addresses columns by. Renamed names resolve as aliases.
+  const [proxyHeader, setProxyHeader] = React.useState<Array<string>>([])
   // const [displayedData, setDisplayedData] = React.useState<any[][]>([])
   const [displayedDataFiltered, setDisplayedDataFiltered] = React.useState<
     any[][]
@@ -262,20 +265,27 @@ export default function Home() {
       console.log(
         `displayedDataWorker: ${(performance.now() - workerCalcStartRef.current).toFixed(1)}ms`,
       )
+      const workerProxyHeader =
+        event.data.proxyHeader ?? event.data.displayedHeader
       setDisplayedHeader(event.data.displayedHeader)
+      setProxyHeader(workerProxyHeader)
       // setDisplayedData(event.data.displayedData)
       setDisplayedDataFiltered(
         event.data.displayedDataFiltered.map((row) =>
-          createRowProxy(
-            row,
-            event.data.proxyHeader ?? event.data.displayedHeader,
-          ),
+          createRowProxy(row, workerProxyHeader, event.data.displayedHeader),
         ),
       )
+      // Same proxy header as the filtered rows: the filter dialog previews the
+      // draft filter on these, so they must resolve names exactly like the
+      // worker does when the filter is applied
       setDisplayedDataPreFilterFunc(
         event.data.rowsBeforeFilterFunction
           ? event.data.rowsBeforeFilterFunction.map((row) =>
-              createRowProxy(row, event.data.displayedHeader),
+              createRowProxy(
+                row,
+                workerProxyHeader,
+                event.data.displayedHeader,
+              ),
             )
           : null,
       )
@@ -877,6 +887,7 @@ export default function Home() {
     setHeaderRow(headerRow)
     setAllRows(data)
     setColumnRenames({})
+    setProxyHeader(headerRow)
 
     // Set displayed data from raw data to display something immediately (will be updated after background calculation finishes)
     setDisplayedHeader(headerRow)
@@ -1238,7 +1249,8 @@ export default function Home() {
             )
       const displayedDataFiltered = applyFilters(
         allRows,
-        headerRow,
+        // Column-scoped search addresses the displayed (renamed) names
+        displayedHeaderWithRenames,
         filters,
         search,
         searchOptions,
@@ -1252,11 +1264,14 @@ export default function Home() {
         displayedDataFiltered,
       )
       setDisplayedHeader(displayedHeaderWithRenames)
+      setProxyHeader(headerRow)
       // Wrap rows only once afterwards to still allow access by header name in user code (e.g. FreeQuery)
-      // NOTE: proxies keep the ORIGINAL header names — user code addresses
-      // columns by original name; renames are display-level only.
+      // NOTE: proxies resolve the ORIGINAL header names first — user code
+      // addresses columns by original name; renamed names work as aliases.
       setDisplayedDataFiltered(
-        displayedDataFiltered.map((row) => createRowProxy(row, headerRow)),
+        displayedDataFiltered.map((row) =>
+          createRowProxy(row, headerRow, displayedHeaderWithRenames),
+        ),
       )
       // No filter function in this branch, so the filtered rows already are
       // the pre-filter-function set
@@ -2079,7 +2094,13 @@ export default function Home() {
                           open={filterDialogOpen}
                           filterFunctionCode={filterFunctionCode}
                           columnValueCounts={columnInfos}
-                          headerRow={displayedHeader}
+                          // User code addresses columns by ORIGINAL names
+                          // (autocomplete, templates, preview); renamed
+                          // display names resolve as aliases
+                          headerRow={
+                            proxyHeader.length ? proxyHeader : displayedHeader
+                          }
+                          aliasHeaderRow={displayedHeader}
                           displayedData={displayedDataFiltered}
                           preFilterRows={
                             displayedDataPreFilterFunc ?? displayedDataFiltered
@@ -2193,7 +2214,11 @@ export default function Home() {
                     ) : viewMode === "freeQuery" ? (
                       <FreeQuery
                         data={displayedDataFiltered}
-                        headerRow={displayedHeader}
+                        // `headers` in user code: the ORIGINAL names the
+                        // row proxies resolve (renames are display-level)
+                        headerRow={
+                          proxyHeader.length ? proxyHeader : displayedHeader
+                        }
                         columnInfos={columnInfos}
                       />
                     ) : (

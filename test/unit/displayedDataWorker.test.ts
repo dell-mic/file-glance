@@ -90,3 +90,27 @@ describe("displayedDataWorker as-new-column transformers", () => {
     ])
   })
 })
+
+describe("displayedDataWorker renames", () => {
+  const base = {
+    headerRow: ["age", "name"],
+    allRows: [
+      [40, "x"],
+      [20, "y"],
+    ],
+    transformers: [],
+    renames: { 0: "years" },
+  }
+
+  it("filter functions work with original and renamed names", async () => {
+    let out = await run({ ...base, appliedFilterFunctionCode: "row.age > 30" })
+    expect(out.displayedDataFiltered).toEqual([[40, "x"]])
+    out = await run({ ...base, appliedFilterFunctionCode: "row.years > 30" })
+    expect(out.displayedDataFiltered).toEqual([[40, "x"]])
+  })
+
+  it("column-scoped search uses the displayed (renamed) name", async () => {
+    const out = await run({ ...base, search: "years:20" })
+    expect(out.displayedDataFiltered).toEqual([[20, "y"]])
+  })
+})

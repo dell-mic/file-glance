@@ -31,7 +31,10 @@ interface FilterDialogProps {
   open: boolean
   filterFunctionCode: string
   columnValueCounts: ColumnInfos[]
+  /** Names user code addresses columns by (original, unrenamed names) */
   headerRow: string[]
+  /** Displayed (possibly renamed) names, resolved as fallback aliases */
+  aliasHeaderRow?: string[]
   displayedData: any[][]
   /** Rows before the (already applied) filter function — the set the draft filter is previewed against */
   preFilterRows: any[][]
@@ -67,6 +70,7 @@ const FilterDialog: React.FC<FilterDialogProps> = ({
   filterFunctionCode,
   columnValueCounts,
   headerRow,
+  aliasHeaderRow,
   displayedData,
   preFilterRows,
   onClose,
@@ -102,10 +106,10 @@ const FilterDialog: React.FC<FilterDialogProps> = ({
   if (columnValueCounts[0]) {
     exampleFilterFunctionCode = `// (row: any[], rowIndex: number, cache = {}) => boolean\n`
     exampleFilterFunctionCode += `// For example: \n`
-    exampleFilterFunctionCode += `return row[\"${columnValueCounts[0].columnName}\"] === ${renderValuePreview(columnValueCounts[0].columnValues[0]?.value)}`
+    exampleFilterFunctionCode += `return row[\"${headerRow[columnValueCounts[0].columnIndex] ?? columnValueCounts[0].columnName}\"] === ${renderValuePreview(columnValueCounts[0].columnValues[0]?.value)}`
   }
   if (columnValueCounts[1]) {
-    exampleFilterFunctionCode += ` || row[\"${columnValueCounts[1].columnName}\"] === ${renderValuePreview(columnValueCounts[1].columnValues[columnValueCounts[1].columnValues.length - 1]?.value)}`
+    exampleFilterFunctionCode += ` || row[\"${headerRow[columnValueCounts[1].columnIndex] ?? columnValueCounts[1].columnName}\"] === ${renderValuePreview(columnValueCounts[1].columnValues[columnValueCounts[1].columnValues.length - 1]?.value)}`
   }
 
   // Calculate topX based on displayedData length
@@ -191,7 +195,7 @@ return rowIndex < ${topX}`)
       }
       const compiled = compileFilterCode(
         filterFunctionCode,
-        createRowProxy(preFilterRows[0] ?? [], headerRow),
+        createRowProxy(preFilterRows[0] ?? [], headerRow, aliasHeaderRow),
       )
       if (compiled.error) {
         setFilterValidationResult({
@@ -210,7 +214,13 @@ return rowIndex < ${topX}`)
         let count = 0
         preFilterRows.forEach((row, i) => {
           try {
-            if (compiled.filter!(createRowProxy(row, headerRow), i, cache)) {
+            if (
+              compiled.filter!(
+                createRowProxy(row, headerRow, aliasHeaderRow),
+                i,
+                cache,
+              )
+            ) {
               count++
             }
           } catch (err: any) {
@@ -227,7 +237,13 @@ return rowIndex < ${topX}`)
     }, 500)
 
     return () => clearTimeout(handler)
-  }, [aiGenerating, filterFunctionCode, preFilterRows, headerRow])
+  }, [
+    aiGenerating,
+    filterFunctionCode,
+    preFilterRows,
+    headerRow,
+    aliasHeaderRow,
+  ])
 
   const validationError =
     !aiGenerating && filterValidationResult.code === filterFunctionCode

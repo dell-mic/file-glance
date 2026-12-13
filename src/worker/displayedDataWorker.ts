@@ -63,8 +63,11 @@ addEventListener(
     // exist only in the header used for display/exports, never in the proxies.
     const unrenamedHeader = getDisplayedHeader(headerRow, _transformers)
 
-    // Allow access via headerName in subsequent code (esp. user functions)
-    const _allRows = allRows.map((row) => createRowProxy(row, unrenamedHeader))
+    // Allow access via headerName in subsequent code (esp. user functions).
+    // Renamed display names resolve as a fallback alias.
+    const _allRows = allRows.map((row) =>
+      createRowProxy(row, unrenamedHeader, displayedHeader),
+    )
 
     // Pre-transform cell values, captured lazily by applyTransformer the
     // first time a transformer touches a (row, column) cell, so the 6th arg
@@ -88,9 +91,11 @@ addEventListener(
     // filters/search/sort, before the filter function). The FilterDialog
     // previews its draft filter against this set, so its "matching rows"
     // total reflects rows before filtering, not the already-filtered output.
+    // Column-scoped search ("name:value") is a UI feature: it addresses
+    // columns by their displayed (possibly renamed) names
     const rowsBeforeFilterFunction = applyFilters(
       displayedData,
-      unrenamedHeader,
+      displayedHeader,
       filters,
       search,
       searchOptions,
