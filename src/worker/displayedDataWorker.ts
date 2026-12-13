@@ -203,14 +203,26 @@ function getDisplayedHeader(
   renames: Record<number, string> = {},
 ) {
   const transformedHeaderRow = cloneDeep(headerRow)
-  for (const transformer of transformers) {
-    if (transformer.asNewColumn) {
-      transformedHeaderRow.splice(
-        transformer.columnIndex + 1,
-        0,
-        transformer.newColumnName ||
-          headerRow[transformer.columnIndex] + "_NEW",
-      )
+  // Mirror applyTransformer exactly: walk the columns in ascending (displayed)
+  // index order, letting the array grow while iterating, and splice each
+  // as-new-column transformer's column in at columnIndex + 1. Splicing in
+  // transformer-list order instead would misalign header and data as soon as
+  // a column is inserted left of an earlier inserted one.
+  if (transformers.length) {
+    for (const columnIndex of transformedHeaderRow.keys()) {
+      for (const transformer of transformers) {
+        if (
+          transformer.asNewColumn &&
+          transformer.columnIndex === columnIndex
+        ) {
+          transformedHeaderRow.splice(
+            columnIndex + 1,
+            0,
+            transformer.newColumnName ||
+              transformedHeaderRow[columnIndex] + "_NEW",
+          )
+        }
+      }
     }
   }
   // Column renames are keyed by DISPLAYED index: displayedHeader can be longer
