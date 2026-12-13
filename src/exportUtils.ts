@@ -73,7 +73,11 @@ export function buildCsv(matrix: any[][], options: CsvExportOptions): string {
         ? { quote: false }
         : {}),
     // Parity with the previous hardcoded export: booleans as "true"/"false"
-    cast: { boolean: (value: boolean) => String(value) },
+    // Dates as ISO strings like in the grid (csv-stringify's default is epoch ms)
+    cast: {
+      boolean: (value: boolean) => String(value),
+      date: (value: Date) => value.toISOString(),
+    },
   })
   return options.bom ? "\uFEFF" + payload : payload
 }

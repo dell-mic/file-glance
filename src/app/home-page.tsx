@@ -1604,7 +1604,10 @@ export default function Home() {
           saveFile(
             new Blob([
               stringifyCSV(getExportData(), {
-                cast: { boolean: (v) => String(v) },
+                cast: {
+                  boolean: (v) => String(v),
+                  date: (v) => v.toISOString(),
+                },
               }),
             ]),
             fileName,
@@ -1691,7 +1694,10 @@ export default function Home() {
           navigator.clipboard.writeText(
             stringifyCSV(getExportData(), {
               delimiter: "\t",
-              cast: { boolean: (v) => String(v) },
+              cast: {
+                boolean: (v) => String(v),
+                date: (v) => v.toISOString(),
+              },
             }),
           )
           toast({

@@ -318,3 +318,16 @@ describe("buildXlsx", () => {
     expect(workbook.SheetNames).toContain("My Data")
   })
 })
+
+describe("typed values in CSV/JSON export", () => {
+  it("writes dates as ISO strings in CSV (not epoch ms)", () => {
+    const csv = buildCsv([["d"], [new Date("2024-03-01T00:00:00Z")]], {
+      delimiter: ",",
+      lineEndings: "lf",
+      quoting: "minimal",
+      bom: false,
+      includeHeader: true,
+    })
+    expect(csv).toBe("d\n2024-03-01T00:00:00.000Z\n")
+  })
+})
