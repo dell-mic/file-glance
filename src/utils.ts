@@ -1554,3 +1554,42 @@ export interface Transformer {
   asNewColumn?: boolean
   newColumnName?: string
 }
+
+/**
+ * Position at which `next` was inserted into `prev` to produce `nextNames`
+ * (nextNames.length === prev.length + 1), or -1 if `nextNames` is not `prev`
+ * with a single column inserted. Elementwise comparison: the sequences must
+ * match before and after that position.
+ *
+ * With duplicate column names the position can be ambiguous; any alignment
+ * found is acceptable because every original column then maps onto an
+ * equally-named one. Returns prev.length when the insert was at the very end.
+ */
+export function findColumnInsertPosition(
+  prev: string[],
+  nextNames: string[],
+): number {
+  let at = 0
+  while (at < prev.length && prev[at] === nextNames[at]) at++
+  for (let i = at; i < prev.length; i++) {
+    if (prev[i] !== nextNames[i + 1]) return -1
+  }
+  return at
+}
+
+/**
+ * Position that was removed from `prev` to produce `nextNames`
+ * (nextNames.length === prev.length - 1), or -1 if `nextNames` is not `prev`
+ * with a single column removed. Mirrors findColumnInsertPosition.
+ */
+export function findColumnRemovePosition(
+  prev: string[],
+  nextNames: string[],
+): number {
+  let at = 0
+  while (at < nextNames.length && prev[at] === nextNames[at]) at++
+  for (let i = at; i < nextNames.length; i++) {
+    if (nextNames[i] !== prev[i + 1]) return -1
+  }
+  return at
+}

@@ -49,6 +49,8 @@ import {
   saveFile,
   cleanForFileName,
   isNumericColumn as fnIsNumericColumn,
+  findColumnInsertPosition,
+  findColumnRemovePosition,
 } from "../../utils"
 import { MenuPopover } from "../../components/ui/Popover"
 import { Button } from "../../components/ui/button"
@@ -82,7 +84,7 @@ export const PivotChart: React.FC<PivotChartProps> = ({
   // const noNumericColumns = numericColumns.length === 0
 
   // Helper to pick a good initial xField value
-  function pickInitialXField(cols: ColumnInfos[]): string {
+  function pickInitialXIndex(cols: ColumnInfos[]): number {
     const preferredNames = [
       "country",
       "region",
@@ -109,16 +111,22 @@ export const PivotChart: React.FC<PivotChartProps> = ({
     ]
     for (const name of preferredNames) {
       const found = cols.find((c) => c.columnName.toLowerCase() === name)
-      if (found) return found.columnName
+      if (found) return found.columnIndex
     }
     const stringCol = cols.find((c) => c.columnType === "String")
-    if (stringCol) return stringCol.columnName
-    return cols[0]?.columnName || ""
+    if (stringCol) return stringCol.columnIndex
+    return cols[0]?.columnIndex ?? -1
   }
 
-  const [xField, setXField] = useState(() => pickInitialXField(columnInfos))
-  const [yField, setYField] = useState(
-    numericColumns[0]?.columnName || columnInfos[0].columnName || "",
+  // Selection is tracked by column INDEX, not name. Renames are display-level
+  // only (row proxies keep the original names), so a name-based selection
+  // breaks as soon as a column is renamed: the grouped-bar path would look up
+  // the renamed name on proxies keyed by original names (empty chart), and the
+  // name→index lookups for Line/Pie would crash on a missing entry. Indices
+  // survive renames untouched.
+  const [xIndex, setXIndex] = useState(() => pickInitialXIndex(columnInfos))
+  const [yIndex, setYIndex] = useState(
+    () => numericColumns[0]?.columnIndex ?? columnInfos[0]?.columnIndex ?? -1,
   )
   const [aggregation, setAggregation] = useState<Aggregation>("Count")
   const [chartType, setChartType] =
@@ -126,20 +134,71 @@ export const PivotChart: React.FC<PivotChartProps> = ({
   const [sortField, setSortField] = useState<SortField>("Y-Value")
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc")
 
-  const isNumericColumn = !!numericColumns.find(
-    (nc) => nc.columnName === yField,
-  )
+  // Resolve the current display names from the selected indices.
+  const xField =
+    columnInfos.find((ci) => ci.columnIndex === xIndex)?.columnName ?? ""
+  const yColumnInfo = columnInfos.find((ci) => ci.columnIndex === yIndex)
+  const yField = yColumnInfo?.columnName ?? ""
+
+  // Keep the selection pointing at its column across structural header
+  // changes. A transform-as-new-column splices a column in at columnIndex+1
+  // (displayedDataWorker getDisplayedHeader), shifting every later column's
+  // index by one — the same shift applied to filters/hiddenColumns/sorts in
+  // home-page onTransformerAdded. Compare the header-name sequence with the
+  // previous render's to find the insert/remove position and move the
+  // selection along: renames keep the sequence length and are already handled
+  // by tracking indices (they must NOT move the selection), while an
+  // insert/remove must. Indices that still don't exist afterwards (new file
+  // loaded) re-pick defaults instead of silently charting the wrong column.
+  const prevColumnNamesRef = useRef<string[]>([])
+
+  React.useEffect(() => {
+    const names = columnInfos.map((ci) => ci.columnName)
+    const prev = prevColumnNamesRef.current
+    prevColumnNamesRef.current = names
+
+    let x = xIndex
+    let y = yIndex
+    if (prev.length > 0 && names.length === prev.length + 1) {
+      const at = findColumnInsertPosition(prev, names)
+      if (at >= 0) {
+        if (x >= at) x += 1
+        if (y >= at) y += 1
+      }
+    } else if (prev.length > 0 && names.length === prev.length - 1) {
+      const at = findColumnRemovePosition(prev, names)
+      if (at >= 0) {
+        if (x === at) x = -1
+        else if (x > at) x -= 1
+        if (y === at) y = -1
+        else if (y > at) y -= 1
+      }
+    }
+
+    if (x < 0 || !columnInfos.some((ci) => ci.columnIndex === x)) {
+      x = pickInitialXIndex(columnInfos)
+    }
+    if (y < 0 || !columnInfos.some((ci) => ci.columnIndex === y)) {
+      y = numericColumns[0]?.columnIndex ?? columnInfos[0]?.columnIndex ?? -1
+    }
+    if (x !== xIndex) setXIndex(x)
+    if (y !== yIndex) setYIndex(y)
+  }, [columnInfos, numericColumns, xIndex, yIndex])
+
+  const isNumericColumn = !!yColumnInfo && fnIsNumericColumn(yColumnInfo)
 
   // Prepare chart data
   const { chartData, _groupedYValues } = useMemo(() => {
     if (!xField || !yField) return { chartData: [], _groupedYValues: [] }
 
-    // Grouped bar logic: if Bar chart and yField is not numeric, count per combination
+    // Grouped bar logic: if Bar chart and yField is not numeric, count per combination.
+    // Access rows by column INDEX — the proxies are keyed by ORIGINAL header
+    // names, so name-based access breaks for renamed columns.
     if (chartType === "Bar" && !isNumericColumn) {
       const { chartData, groupedYValues } = buildGroupedBarData(
         data,
-        (row) => row[xField as keyof typeof row],
-        (row) => row[yField as keyof typeof row],
+        (row) => row[xIndex],
+        (row) => row[yIndex],
         xField,
       )
       // Y series is frequency-ordered (largest first) so the renderer's slice to
@@ -157,12 +216,6 @@ export const PivotChart: React.FC<PivotChartProps> = ({
       )
       return { chartData: result, _groupedYValues: groupedYValues }
     } else {
-      const xIndex = columnInfos.find(
-        (ci) => ci.columnName === xField,
-      )!.columnIndex
-      const yIndex = columnInfos.find(
-        (ci) => ci.columnName === yField,
-      )!.columnIndex
       const { chartData: aggData } = aggregatePivot(
         data,
         xIndex,
@@ -181,6 +234,8 @@ export const PivotChart: React.FC<PivotChartProps> = ({
       return { chartData: result }
     }
   }, [
+    xIndex,
+    yIndex,
     xField,
     yField,
     chartType,
@@ -254,7 +309,6 @@ export const PivotChart: React.FC<PivotChartProps> = ({
     ],
   ]
 
-  const yColumnInfo = columnInfos.find((ci) => ci.columnName === yField)
   const yAxisIsNonNumeric = yColumnInfo && !fnIsNumericColumn(yColumnInfo)
 
   return (
@@ -267,7 +321,13 @@ export const PivotChart: React.FC<PivotChartProps> = ({
         <div className="flex flex-col gap-4">
           <div>
             <Label className="font-medium text-xs mb-1">X-Axis Field</Label>
-            <Select value={xField} onValueChange={setXField}>
+            <Select
+              value={xField}
+              onValueChange={(newName) => {
+                const ci = columnInfos.find((c) => c.columnName === newName)
+                if (ci) setXIndex(ci.columnIndex)
+              }}
+            >
               <SelectTrigger className="w-full">
                 <SelectValue placeholder="X-Axis Field" />
               </SelectTrigger>
@@ -290,14 +350,12 @@ export const PivotChart: React.FC<PivotChartProps> = ({
             <Select
               value={yField}
               onValueChange={(newVal) => {
-                if (
-                  !fnIsNumericColumn(
-                    columnInfos.find((ci) => ci.columnName === newVal)!,
-                  )
-                ) {
+                const ci = columnInfos.find((c) => c.columnName === newVal)
+                if (!ci) return
+                if (!fnIsNumericColumn(ci)) {
                   setAggregation("Count")
                 }
-                setYField(newVal)
+                setYIndex(ci.columnIndex)
               }}
             >
               <SelectTrigger className="w-full">
