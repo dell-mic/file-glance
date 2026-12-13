@@ -1,0 +1,3 @@
+[install]
+# refuse packages published in the last 3 days
+minimumReleaseAge = 259200
