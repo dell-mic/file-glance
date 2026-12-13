@@ -540,6 +540,9 @@ export default function Home() {
       let data: any[][] = []
       let _headerRow: string[] = []
       let isHeaderSet = false
+      // Header detection runs once, on the first file with data only — re-running
+      // it on accumulated rows of headerless files could eat a data row
+      let headerDetectionDone = false
       let errorMessage = ""
       let longestRowLength = 0
 
@@ -746,7 +749,11 @@ export default function Home() {
           if (currentMaxLineLength > longestRowLength) {
             longestRowLength = currentMaxLineLength
           }
-          if (!isHeaderSet) {
+          if (!isHeaderSet && headerDetectionDone) {
+            // Headerless: later files may have longer rows
+            _headerRow = generateHeaderRow(longestRowLength)
+          } else if (!isHeaderSet) {
+            headerDetectionDone = true
             console.time("hasHeader")
             const headerDetected = hasHeader(data)
             console.timeEnd("hasHeader")
@@ -765,6 +772,10 @@ export default function Home() {
       } // files loop
 
       if (!errorMessage && data.length) {
+        // A later file may have had longer rows than the header row
+        if (_headerRow.length < longestRowLength) {
+          _headerRow = generateHeaderRow(longestRowLength, _headerRow)
+        }
         // Fill shorter rows with null values if needed
         for (const row of data) {
           if (row.length < longestRowLength) {
