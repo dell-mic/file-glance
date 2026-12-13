@@ -40,7 +40,7 @@ export function parseMarkdownTable(text: string): MarkdownParsingResult {
     throw new SyntaxError("Text is empty")
   }
 
-  const headers = lines[0].split("|").map((x) => x.trim())
+  const headers = splitMarkdownRow(lines[0])
   const leftBound = headers[0] === ""
   const rightBound = headers[headers.length - 1] === ""
   if (leftBound) headers.shift()
@@ -55,11 +55,10 @@ export function stringifyMarkdownTable(data: any[][]): string {
   const headerRow = data.shift()!
 
   // Convert single row into a Markdown row string
-  const formatRow = (row: string[]) => {
+  const formatRow = (row: any[]) => {
     let result = "| "
     for (const value of row) {
-      const escapedValue =
-        typeof value === "string" ? value.replaceAll("|", "\\|") : value
+      const escapedValue = formatMarkdownCell(value)
       result += escapedValue + " | "
     }
     return result
@@ -87,7 +86,7 @@ function iterateRowsSync(
 
     if (horizontalLineRegex.test(trimmedLine)) continue
 
-    const row = trimmedLine.split("|").map((x) => x.trim())
+    const row = splitMarkdownRow(trimmedLine)
 
     if (leftBound && row.shift() !== "") {
       throw new SyntaxError("Inconsistent left bound")
@@ -106,4 +105,22 @@ interface TableIterationOptions {
   readonly rightBound: boolean
 }
 
-const horizontalLineRegex = /^[| -]+$/
+// Separator row incl. alignment markers, e.g. |---|:---|---:|:---:|
+const horizontalLineRegex = /^[|: -]*-[|: -]*$/
+
+// Split a table row on unescaped pipes and unescape "\|" in the cells
+function splitMarkdownRow(line: string): string[] {
+  return line.split(/(?<!\\)\|/).map((x) => x.trim().replaceAll("\\|", "|"))
+}
+
+function formatMarkdownCell(value: any): string {
+  if (value === null || value === undefined) return ""
+  const asString =
+    value instanceof Date
+      ? value.toISOString()
+      : typeof value === "string"
+        ? value
+        : String(value)
+  // Pipes would end the cell, line breaks the row
+  return asString.replaceAll("|", "\\|").replace(/\r?\n/g, "<br>")
+}

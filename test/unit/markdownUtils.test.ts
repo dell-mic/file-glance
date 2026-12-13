@@ -1,4 +1,8 @@
-import { isMarkdownTable, parseMarkdownTable } from "@/markdownUtils"
+import {
+  isMarkdownTable,
+  parseMarkdownTable,
+  stringifyMarkdownTable,
+} from "@/markdownUtils"
 import { expect, describe, it } from "bun:test"
 
 describe("parseMarkdownTable", () => {
@@ -182,5 +186,29 @@ describe("isMarkdownTable", () => {
       | -------- | -------- |
     `
     expect(isMarkdownTable(input)).toBe(true)
+  })
+})
+
+describe("markdown alignment rows, escaping and empty cells", () => {
+  it("skips separator rows with alignment markers", () => {
+    const result = parseMarkdownTable(
+      "| a | b | c |\n|:---|---:|:---:|\n| 1 | 2 | 3 |",
+    )
+    expect(result.headerRow).toEqual(["a", "b", "c"])
+    expect(result.rows).toEqual([["1", "2", "3"]])
+  })
+
+  it("round-trips escaped pipes", () => {
+    const md = stringifyMarkdownTable([["a"], ["x|y"]])
+    expect(parseMarkdownTable(md).rows).toEqual([["x|y"]])
+  })
+
+  it("renders null/undefined as empty and line breaks as <br>", () => {
+    expect(
+      stringifyMarkdownTable([
+        ["a", "b", "c"],
+        [null, undefined, "l1\nl2"],
+      ]),
+    ).toBe("| a | b | c | \n| --- | --- | --- |\n|  |  | l1<br>l2 |")
   })
 })
