@@ -12,6 +12,7 @@ import type { Transformer } from "@/utils"
 import {
   getDisplayedHeader,
   getInsertedColumnIndex,
+  getTransformerExecutionOrder,
   getTransformerRemovalImpact,
   summarizeTransformerCode,
 } from "@/transformerUtils"
@@ -67,6 +68,11 @@ const TransformersPanel: React.FC<TransformersPanelProps> = ({
       warnings.push("Filter function references its column")
     return warnings
   }
+  // Circular name references between inserted columns can't be ordered; the
+  // edge closing the cycle reads `undefined` (see transformerUtils.ts)
+  const cyclic = new Set(
+    getTransformerExecutionOrder(transformers, unrenamedHeader).cyclic,
+  )
 
   const columnLabel = (index: number) =>
     displayedHeader[index] ?? `Column ${index + 1}`
@@ -131,6 +137,10 @@ const TransformersPanel: React.FC<TransformersPanelProps> = ({
               const insertedColumn = getInsertedColumnIndex(transformers, i)
               const isNew = insertedColumn !== -1
               const warnings = removalWarnings(i)
+              if (cyclic.has(i))
+                warnings.unshift(
+                  "Circular column reference — a column it needs isn't computed yet (undefined)",
+                )
               return (
                 <li
                   key={i}

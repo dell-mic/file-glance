@@ -341,3 +341,222 @@ export function getTransformerRemovalImpact(
   }
   return impact
 }
+
+/**
+ * Forward references between transformers — design decision
+ * ===========================================================
+ *
+ * Transformers used to run row by row, walking the row's columns ascending and
+ * applying the transformers of each column in array order; an `asNewColumn`
+ * column was spliced into the row only when the walk reached its source
+ * column. The row proxy however maps names to the FINAL displayed layout. So a
+ * transformer reading an inserted column by name (`row.X`, `allRows[r]["X"]`)
+ * before that insert happened got whatever sat at X's final index in the
+ * not-yet-spliced row: the neighbouring, existing column (name "collision")
+ * or `undefined`. Columns right of a pending insert were misaligned likewise.
+ *
+ * Options considered:
+ * (a) dependency order: compute a referenced inserted column before its reader
+ * (b) multi-pass execution until references resolve — re-runs user code with
+ *     side effects, may not converge, and results depend on pass count
+ * (c) only warn in the validation — leaves the wrong values in place
+ *
+ * Chosen: (a), as the minimal deviation from the existing order:
+ * 1. All inserted columns are allocated (as `undefined`) in every row BEFORE
+ *    any transformer runs, so names and indices always address the final
+ *    layout (also for other rows via `allRows`).
+ * 2. Transformers run in the established default order (column ascending,
+ *    array order within a column). Only when a transformer references an
+ *    inserted column by name that isn't computed yet, that column's producer
+ *    and the transformers on it (plus their own prerequisites: earlier
+ *    transformers on the same column, further references) are pulled forward
+ *    "on demand", like a spreadsheet computing a referenced cell first. The
+ *    reader stays where it was, so nothing else changes position, and without
+ *    forward references the order is exactly the previous one.
+ * 3. References to ORIGINAL columns keep their positional semantics (columns
+ *    left of the transformer are already transformed, right ones are not):
+ *    they have a well-defined value either way and changing that would alter
+ *    existing results.
+ * 4. Circular references (X reads Y, Y reads X) can't be ordered: the edge
+ *    closing the cycle is ignored (the reader sees `undefined` for a column not
+ *    computed yet, never a wrong column) and the involved transformers are
+ *    reported so the UI can warn.
+ *
+ * References are detected heuristically (quoted name or `.identifier`, as for
+ * removal warnings); a false positive only pulls a producer forward. Numeric
+ * index access can't be detected, but now at least addresses the right column.
+ */
+export interface TransformerExecutionOrder {
+  /** Transformer indices in execution order (applied per row) */
+  order: number[]
+  /** Transformers involved in a circular column reference, ascending */
+  cyclic: number[]
+}
+
+/**
+ * Execution order of `transformers` (see the design note above).
+ * `unrenamedHeader` is the displayed header WITHOUT renames — the names user
+ * code addresses columns by (first occurrence wins, like the row proxy).
+ */
+export function getTransformerExecutionOrder(
+  transformers: Transformer[],
+  unrenamedHeader: string[],
+): TransformerExecutionOrder {
+  const n = transformers.length
+  const insertedColumns = transformers.map((_, i) =>
+    getInsertedColumnIndex(transformers, i),
+  )
+  const producerOfColumn = new Map<number, number>()
+  for (let i = 0; i < n; i++) {
+    if (insertedColumns[i] !== -1) producerOfColumn.set(insertedColumns[i], i)
+  }
+  const onColumn = new Map<number, number[]>()
+  for (let i = 0; i < n; i++) {
+    const c = transformers[i].columnIndex
+    let list = onColumn.get(c)
+    if (!list) onColumn.set(c, (list = []))
+    list.push(i)
+  }
+  const firstIndexOfName = new Map<string, number>()
+  for (let c = 0; c < unrenamedHeader.length; c++) {
+    if (!firstIndexOfName.has(unrenamedHeader[c]))
+      firstIndexOfName.set(unrenamedHeader[c], c)
+  }
+
+  // Prerequisites per transformer. Structural ones (producer of its column,
+  // earlier transformers on the same column) hold in the default order anyway
+  // and matter only when a transformer gets pulled forward.
+  const prerequisites: number[][] = []
+  for (let i = 0; i < n; i++) {
+    const t = transformers[i]
+    const deps: number[] = []
+    const producer = producerOfColumn.get(t.columnIndex)
+    if (producer !== undefined) deps.push(producer)
+    for (const j of onColumn.get(t.columnIndex)!) {
+      if (j >= i) break
+      deps.push(j)
+    }
+    for (const [column, producer] of producerOfColumn) {
+      // Own column / own output: nothing to order
+      if (column === t.columnIndex || producer === i) continue
+      const name = unrenamedHeader[column]
+      // A duplicate name further left shadows this column (row proxy semantics)
+      if (firstIndexOfName.get(name) !== column) continue
+      if (!mentionsColumn(t.transformerFunctionCode, name)) continue
+      deps.push(producer)
+      for (const j of onColumn.get(column) ?? []) if (j !== i) deps.push(j)
+    }
+    prerequisites.push(deps)
+  }
+
+  const defaultOrder = transformers
+    .map((_, i) => i)
+    .sort(
+      (a, b) =>
+        transformers[a].columnIndex - transformers[b].columnIndex || a - b,
+    )
+
+  // Iterative depth-first scheduling (no recursion on user-defined graphs)
+  const state = new Uint8Array(n) // 0 = pending, 1 = on stack, 2 = scheduled
+  const order: number[] = []
+  const cyclic = new Set<number>()
+  for (const start of defaultOrder) {
+    if (state[start]) continue
+    const stack: { i: number; next: number }[] = [{ i: start, next: 0 }]
+    state[start] = 1
+    while (stack.length) {
+      const frame = stack[stack.length - 1]
+      const deps = prerequisites[frame.i]
+      if (frame.next < deps.length) {
+        const dep = deps[frame.next++]
+        if (state[dep] === 0) {
+          state[dep] = 1
+          stack.push({ i: dep, next: 0 })
+        } else if (state[dep] === 1) {
+          // Cycle: everything on the stack from `dep` upwards is involved
+          for (let k = stack.length - 1; k >= 0; k--) {
+            cyclic.add(stack[k].i)
+            if (stack[k].i === dep) break
+          }
+        }
+        continue
+      }
+      stack.pop()
+      state[frame.i] = 2
+      order.push(frame.i)
+    }
+  }
+  return { order, cyclic: Array.from(cyclic).sort((a, b) => a - b) }
+}
+
+/**
+ * Applies compiled transformers to `rows` (in place; rows are usually row
+ * proxies over `unrenamedHeader`) and returns them. See the design note above
+ * `getTransformerExecutionOrder`.
+ *
+ * `originals` receives, per (row, displayed column), the cell value before the
+ * first transformer touched it — the `originalValue` argument.
+ */
+export function applyTransformers<
+  T extends Transformer & { transformer: Function },
+>(
+  rows: any[][],
+  transformers: T[],
+  unrenamedHeader: string[],
+  originals: any[][] = [],
+  executionOrder: TransformerExecutionOrder = getTransformerExecutionOrder(
+    transformers,
+    unrenamedHeader,
+  ),
+): any[][] {
+  if (!transformers.length) return rows
+  const insertedColumns = transformers.map((_, i) =>
+    getInsertedColumnIndex(transformers, i),
+  )
+  // Same order getDisplayedHeader splices names in
+  const inserts = transformers
+    .filter((t) => t.asNewColumn)
+    .sort((a, b) => a.columnIndex - b.columnIndex)
+
+  // 1. Allocate inserted columns in every row up front, so that index/name
+  // access (also across rows via allRows) always hits the final layout. Rows
+  // too short to reach the source column get no insert, as before.
+  for (const row of rows) {
+    for (const t of inserts) {
+      if (t.columnIndex < row.length)
+        row.splice(t.columnIndex + 1, 0, undefined)
+    }
+  }
+
+  // 2. Row by row, transformers in execution order
+  for (const [rowIndex, row] of rows.entries()) {
+    for (const i of executionOrder.order) {
+      const transformer = transformers[i]
+      const columnIndex = transformer.columnIndex
+      if (columnIndex >= row.length) continue
+      // First touch of this cell: record its value before any transformer
+      // modifies it (an inserted cell's producer always runs before the
+      // transformers on it, so those see the produced value as original)
+      const originalRow = (originals[rowIndex] ??= [])
+      if (!(columnIndex in originalRow)) {
+        originalRow[columnIndex] = row[columnIndex]
+      }
+      let newValue
+      try {
+        newValue = transformer.transformer(
+          row[columnIndex],
+          columnIndex,
+          rowIndex,
+          unrenamedHeader[columnIndex],
+          rows,
+          originalRow[columnIndex],
+        )
+      } catch (err: any) {
+        console.error("Error while applying transformer:", err.toString())
+        newValue = err.toString()
+      }
+      row[transformer.asNewColumn ? insertedColumns[i] : columnIndex] = newValue
+    }
+  }
+  return rows
+}
