@@ -53,6 +53,7 @@ import {
   countValues,
   createRowProxy,
   isMacOS,
+  jsonReplacer,
 } from "@/utils"
 import { cn } from "@/lib/utils"
 import { extractZipFile } from "@/utils/zipExtractor"
@@ -1504,7 +1505,7 @@ export default function Home() {
       // v3: plain arrays instead of objects — objects would reorder
       // integer-like column names and re-nest dotted/bracketed ones, which
       // misaligns all index-based state (filters, sort, hidden columns, ...)
-      data: JSON.stringify([headerRow, ...allRows]),
+      data: JSON.stringify([headerRow, ...allRows], jsonReplacer),
       columnRenames,
       transformers: transformers.map((t) => omit(t, "transformer")),
       hiddenColumns: hiddenColumns,
@@ -1672,7 +1673,7 @@ export default function Home() {
           const fileName = getExportFileName("json")
           saveFile(
             new Blob([
-              JSON.stringify(tableToJson(getExportData()), null, "\t"),
+              JSON.stringify(tableToJson(getExportData()), jsonReplacer, "\t"),
             ]),
             fileName,
           )

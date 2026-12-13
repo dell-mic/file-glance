@@ -93,6 +93,20 @@ export function rowToJson(headerRow: string[], row: any[]): string {
   )
 }
 
+/**
+ * JSON.stringify replacer: BigInt (e.g. parquet INT64) can't be serialized
+ * natively. Safe integers become numbers, larger ones strings (no precision loss).
+ */
+export function jsonReplacer(_key: string, value: any) {
+  if (typeof value === "bigint") {
+    return value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      value <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(value)
+      : value.toString()
+  }
+  return value
+}
+
 export function rowToKeyValuePairs(headerRow: string[], row: any[]): string {
   return headerRow
     .map((header, i) => `${header}: ${valueAsStringSimplified(row[i])}`)

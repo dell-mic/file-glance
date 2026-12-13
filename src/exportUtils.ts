@@ -1,7 +1,7 @@
 import { stringify as stringifyCSV } from "csv-stringify/browser/esm/sync"
 import * as XLSX from "xlsx"
 
-import { cleanWorksheetName, tableToJson } from "./utils"
+import { cleanWorksheetName, jsonReplacer, tableToJson } from "./utils"
 
 // Excel hard limits:
 // https://support.microsoft.com/en-us/office/excel-specifications-and-limits-1672b34d-7043-467e-8e27-269d656771c3
@@ -92,16 +92,18 @@ export function buildJson(matrix: any[][], options: JsonExportOptions): string {
 
   if (options.shape === "arrays") {
     const rows = options.includeHeader ? matrix : matrix.slice(1)
-    return JSON.stringify(rows, null, indent)
+    return JSON.stringify(rows, jsonReplacer, indent)
   }
 
   // Object shapes are keyed by the header row; "include header" has no
   // meaning there (the header becomes the keys, never a data row).
   const objects = tableToJson([...matrix]) // tableToJson mutates via shift
   if (options.shape === "ndjson") {
-    return objects.map((object) => JSON.stringify(object)).join("\n")
+    return objects
+      .map((object) => JSON.stringify(object, jsonReplacer))
+      .join("\n")
   }
-  return JSON.stringify(objects, null, indent)
+  return JSON.stringify(objects, jsonReplacer, indent)
 }
 
 export function buildXlsx(

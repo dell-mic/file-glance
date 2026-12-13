@@ -330,4 +330,20 @@ describe("typed values in CSV/JSON export", () => {
     })
     expect(csv).toBe("d\n2024-03-01T00:00:00.000Z\n")
   })
+
+  it("serializes BigInt values in all JSON shapes", () => {
+    const matrix = [["id"], [1n], [2n ** 64n]]
+    for (const shape of ["objects", "arrays", "ndjson"] as const) {
+      expect(() =>
+        buildJson(matrix, { shape, indent: "none", includeHeader: true }),
+      ).not.toThrow()
+    }
+    expect(
+      buildJson(matrix, {
+        shape: "objects",
+        indent: "none",
+        includeHeader: true,
+      }),
+    ).toBe('[{"id":1},{"id":"18446744073709551616"}]')
+  })
 })
