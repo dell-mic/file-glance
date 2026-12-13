@@ -1,7 +1,7 @@
 "use client"
 import React from "react"
 import { Button } from "@/components/ui/button"
-import { postProcessCode, saveFile } from "@/utils"
+import { postProcessCode, renderValuePreview, saveFile } from "@/utils"
 import { Download } from "lucide-react"
 import { ClipboardDocumentCheckIcon } from "@heroicons/react/24/outline"
 import { PlayIcon } from "@heroicons/react/20/solid"
@@ -208,7 +208,7 @@ export function FreeQuery({ data, headerRow, columnInfos }: FreeQueryProps) {
               contentPadding={16}
               value={query}
               onValueChange={setQuery}
-              placeholder={`// Example:\nreturn data.filter(row => row["${headerRow[0]}"] === ${JSON.stringify(data[0][0])})`}
+              placeholder={`// Example:\nreturn data.filter(row => row["${headerRow[0]}"] === ${renderValuePreview(data[0]?.[0])})`}
               onRunShortcut={handleRun}
               localStorageHistoryKey="freeQueryCodeHistory"
               path="inmemory://model/freeQuery.js"
