@@ -16,6 +16,7 @@ import ExportDialog from "./components/ExportDialog"
 import TransformersPanel from "./components/TransformersPanel"
 import FilterExplanation from "./components/FilterExplanation"
 import { ThemeToggle } from "./components/ThemeToggle"
+import { SearchInput } from "./components/SearchInput"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { describeFilters } from "@/filterDescription"
 import { openCSVStream, parseCSV } from "@/csvUtils"
@@ -52,10 +53,11 @@ import {
   findEmptyColumns,
   applyFilters,
   countValues,
+  countValueTotals,
+  ValueCountTotals,
   createRowProxy,
   isMacOS,
 } from "@/utils"
-import { cn } from "@/lib/utils"
 import {
   removeAllTransformers,
   removeTransformer,
@@ -171,7 +173,9 @@ export default function Home() {
   const [allRows, setAllRows] = React.useState<any[][]>([])
   const [filters, setFilters] = React.useState<Array<ColumnFilter>>([])
   const [transformers, setTransformers] = React.useState<Array<Transformer>>([])
-  const [searchInputValue, setSearchInputValue] = React.useState<string>("")
+  // Sets the search box text (it keeps its own state while typing, see SearchInput)
+  const [searchInputSync, setSearchInputSync] = React.useState({ value: "" })
+  const setSearchInputValue = (value: string) => setSearchInputSync({ value })
   const [search, setSearch] = React.useState<string>("")
   const [searchOptions, setSearchOptions] =
     React.useState<SearchOptions>(defaultSearchOptions)
@@ -239,6 +243,12 @@ export default function Home() {
   )
 
   const workerCalcStartRef = useRef(0)
+  // Value counts over all rows only change with the data: computed once per
+  // data state, so a filter/search/sort change only counts the filtered rows
+  const valueCountTotalsRef = useRef<{
+    rows: any[][]
+    totals: ValueCountTotals
+  } | null>(null)
   const [calculationInProgress, setCalculationInProgress] =
     React.useState(false)
 
@@ -388,7 +398,6 @@ export default function Home() {
     (value: string) => {
       const trimmed = value.trim()
       console.log(`search: '${trimmed}', debounced: ${shouldDebounce}`)
-      setSearchInputValue(value)
       if (shouldDebounce) {
         debouncedSetSearch(trimmed)
       } else {
@@ -1242,11 +1251,15 @@ export default function Home() {
       // invalidated by the requestId bump above), so don't leave the flag stuck.
       // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting stale in-progress flag when in-flight work is invalidated
       setCalculationInProgress(false)
+      valueCountTotalsRef.current = null // Don't keep a previous file's counts
       return
     }
 
     // Run all user-space JS code in worker
     if (transformers.length || !!appliedFilterFunctionCode) {
+      // The worker counts the transformed rows itself: don't keep the raw
+      // rows' counts in memory meanwhile
+      valueCountTotalsRef.current = null
       workerCalcStartRef.current = performance.now()
       setCalculationInProgress(true)
       // Avoid UI lag due to copy/serializing of large data
@@ -1290,10 +1303,21 @@ export default function Home() {
         appliedFilterFunctionCode,
       )
 
+      if (
+        valueCountTotalsRef.current?.rows !== allRows ||
+        valueCountTotalsRef.current.totals.numColumns !== headerRow.length
+      ) {
+        valueCountTotalsRef.current = {
+          rows: allRows,
+          totals: countValueTotals(headerRow.length, allRows),
+        }
+      }
       const columnInfos = countValues(
         displayedHeaderWithRenames,
         allRows,
         displayedDataFiltered,
+        undefined,
+        valueCountTotalsRef.current.totals,
       )
       setDisplayedHeader(displayedHeaderWithRenames)
       // Wrap rows only once afterwards to still allow access by header name in user code (e.g. FreeQuery)
@@ -2038,25 +2062,13 @@ export default function Home() {
                     </ToggleGroup>
                     <div className="flex gap-1">
                       <div className="relative flex items-center">
-                        <input
+                        <SearchInput
                           ref={searchInputRef}
-                          type="search"
-                          data-testid="searchInput"
-                          className={cn(
-                            "min-w-52 bg-gray-50 border border-gray-300 text-gray-700 text-sm rounded-lg p-2 pr-[72px] [&::-webkit-search-cancel-button]:hidden",
-                            searchError &&
-                              "border-red-500 focus:border-red-500 focus:outline-red-500",
-                          )}
-                          title={searchError ?? undefined}
-                          value={searchInputValue}
-                          onChange={(e) => {
-                            handleSearchChange(e.target.value)
-                          }}
-                          onPaste={(e) => {
-                            e.stopPropagation()
-                          }}
+                          syncValue={searchInputSync}
+                          onSearchChange={handleSearchChange}
+                          error={searchError}
                           placeholder={`Search (${isMac ? "⌘K" : "Ctrl K"})`}
-                        ></input>
+                        />
                         <div className="absolute right-1.5 flex gap-0.5">
                           <Toggle
                             size="sm"

@@ -1,0 +1,10 @@
+{
+  "rows": 200000,
+  "totalMB": {
+    "empty page": 32,
+    "file loaded": 231.3,
+    "search applied": 262.7,
+    "transformer applied": 428.3,
+    "export dialog open": 454.4
+  }
+}

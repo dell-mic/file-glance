@@ -9,7 +9,7 @@ import {
   omit,
   orderBy,
 } from "lodash-es"
-import { ColumnInfos } from "./app/components/ValueInspector"
+import { ColumnInfos, ColumnValues } from "./app/components/ValueInspector"
 import { postProcessCode } from "./transformerCode"
 
 // Cache a default NumberFormat instance for repeated use instead of using toLocaleString(): https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/toLocaleString
@@ -1151,143 +1151,360 @@ export function isEmptyArray(v: any): boolean {
   return Array.isArray(v) && v.length === 0
 }
 
-type ValuInfos = {
+type ValueInfos = {
+  /** Position in ValueCountTotals.entries */
+  index: number
   valueCountTotal: number
-  valueCountFiltered: number
   value: any
   originalValue: any
   preTransformValue: any
 }
 
-type CountMap = Record<string, ValuInfos>
+/**
+ * Distinct-value map with object property key semantics: values are told
+ * apart by their string form (so 1 and "1" are the same value). Strings are
+ * kept in a (null-prototype) object, which V8 handles fastest for freshly
+ * deserialized strings; other primitives (numbers, ...) are additionally
+ * indexed by value, so they're only converted to a string when first seen,
+ * not on every lookup.
+ */
+class CountMap {
+  // Null prototype: cell values like "__proto__"/"constructor" must not
+  // resolve via the prototype chain
+  private byString: Record<string, ValueInfos> = Object.create(null)
+  private byPrimitive = new Map<any, ValueInfos>()
+
+  get(key: any): ValueInfos | undefined {
+    if (typeof key === "string") return this.byString[key]
+    if (isNonStringPrimitive(key)) {
+      let infos = this.byPrimitive.get(key)
+      if (infos === undefined) {
+        infos = this.byString[String(key)]
+        if (infos !== undefined) this.byPrimitive.set(key, infos)
+      }
+      return infos
+    }
+    return this.byString[String(key)]
+  }
+
+  set(key: any, infos: ValueInfos) {
+    this.byString[String(key)] = infos
+    if (isNonStringPrimitive(key)) this.byPrimitive.set(key, infos)
+  }
+
+  /** Keys in object property order (array-index-like keys ascending, then insertion order) */
+  keys(): string[] {
+    return Object.keys(this.byString)
+  }
+}
+
+function isNonStringPrimitive(v: any): boolean {
+  const type = typeof v
+  return type === "number" || type === "boolean" || type === "bigint"
+}
+
+/**
+ * Per-column value counts over ALL rows (before filters), plus the value types
+ * seen in them. Only depends on the rows (after transformers), so callers can
+ * compute it once per data/transformer state and pass it to `countValues` for
+ * every filter/search/sort change instead of recounting all rows each time.
+ * Never mutated after creation.
+ */
+export interface ValueCountTotals {
+  numColumns: number
+  counts: CountMap[]
+  types: Set<string>[]
+  /** Per column: distinct values in first-seen key order (as Object.entries
+   * would list `counts`), with their index used for filtered counting */
+  entries: { valueName: string; infos: ValueInfos }[][]
+  /** Filter-independent ColumnInfos parts, built on first use (getColumnValuesBases) */
+  bases?: ColumnValuesBase[]
+}
+
+function addType(types: Set<string>, value: any) {
+  if (!isNil(value) && !(value === "")) {
+    types.add(value.constructor.name)
+  }
+}
+
+export function countValueTotals(
+  numColumns: number,
+  input: any[][],
+  originalRows?: any[][],
+): ValueCountTotals {
+  // Maps instead of objects: cell values like "__proto__"/"constructor" must
+  // not resolve via the prototype chain
+  const counts: CountMap[] = []
+  const types: Set<string>[] = []
+  for (let c = 0; c < numColumns; c++) {
+    counts.push(new CountMap())
+    types.push(new Set())
+  }
+
+  const addValue = (
+    column: CountMap,
+    countValue: any,
+    cellValue: any,
+    originalRow: any[] | undefined,
+    columnIndex: number,
+  ) => {
+    // Count null / undefined as empty string, will show up all as "empty" category then (assumed to be better UX for the simple facet filtering)
+    const key = countValue ?? ""
+    // Symbols can't be listed as values (as with object keys before)
+    if (typeof key === "symbol") return
+    const valueInfos = column.get(key)
+    if (valueInfos) {
+      valueInfos.valueCountTotal++
+    } else {
+      column.set(key, {
+        index: -1, // Assigned once all values are known
+        valueCountTotal: 1,
+        value: countValue, // Preserve original value (w/o converting to string)
+        originalValue: cellValue, // Need to keep the unflattened value for transformer case
+        // For cells a transformer touched, `originalRow[c]` holds the
+        // pre-transform cell value (captured at first touch); for untouched
+        // cells it's absent, so fall back to the cell value (which is then
+        // already pristine). Presence check via `in` so a pristine
+        // null/undefined isn't mistaken for "not captured".
+        preTransformValue:
+          originalRow && columnIndex in originalRow
+            ? originalRow[columnIndex]
+            : cellValue,
+      })
+    }
+  }
+
+  // Plain index loops: this runs over every cell, so no per-cell allocations/iterators
+  for (let r = 0; r < input.length; r++) {
+    const row = input[r]
+    const originalRow = originalRows?.[r]
+    // Do not crash on oversized rows which do not have a header
+    const length = row.length < numColumns ? row.length : numColumns
+    for (let c = 0; c < length; c++) {
+      const value = row[c]
+      // Flatten arrays to allow filtering for individual members instead of string representation of array (on first level only)
+      if (isNonEmptyArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+          addValue(counts[c], value[i], value, originalRow, c)
+        }
+      } else {
+        addValue(counts[c], value, value, originalRow, c)
+      }
+      addType(types[c], value)
+    }
+  }
+
+  const entries = counts.map((columnCounts) => {
+    const columnEntries: { valueName: string; infos: ValueInfos }[] = []
+    for (const valueName of columnCounts.keys()) {
+      const infos = columnCounts.get(valueName)!
+      infos.index = columnEntries.length
+      columnEntries.push({ valueName, infos })
+    }
+    return columnEntries
+  })
+
+  return { numColumns, counts, types, entries }
+}
+
+/**
+ * The parts of a column's ColumnInfos that only depend on all rows (not on
+ * filters): its distinct values with `valueCountFiltered` = total. Shared by
+ * all unfiltered results and cached with the totals.
+ */
+export interface ColumnValuesBase {
+  values: ColumnValues[]
+  valuesMaxLength: number
+}
+
+export function getColumnValuesBases(
+  totals: ValueCountTotals,
+): ColumnValuesBase[] {
+  totals.bases ??= totals.entries.map((columnEntries) => {
+    const values: ColumnValues[] = []
+    for (const { valueName, infos } of columnEntries) {
+      values.push({
+        valueName,
+        valueCountTotal: infos.valueCountTotal,
+        valueCountFiltered: infos.valueCountTotal,
+        value: infos.value,
+        originalValue: infos.originalValue,
+        preTransformValue: infos.preTransformValue,
+      })
+    }
+    return {
+      values,
+      valuesMaxLength: getMaxStringLength(values.map((v) => v.valueName)),
+    }
+  })
+  return totals.bases
+}
+
+/** Value counts of the filtered rows, indexed like ColumnValuesBase.values */
+export interface FilteredValueCounts {
+  /** Per column; null: same as the totals (nothing filtered out) */
+  counts: Uint32Array[] | null
+  /** Per column: type name if all (filtered) values share it, else "any" */
+  columnTypes: string[]
+  /** Values that are not in the totals (only if the filtered rows aren't a subset of all rows) */
+  extras: { columnIndex: number; value: ColumnValues }[]
+}
+
+function columnTypeOf(types: Set<string>): string {
+  // When the filtered pass empties a column's type set (e.g. a filter
+  // excluded every row of that column), fall back to "any".
+  return (types.size === 1 ? types.values().next().value : "any") ?? "any"
+}
+
+export function countFilteredValues(
+  totals: ValueCountTotals,
+  allRowsCount: number,
+  inputFiltered: any[][],
+): FilteredValueCounts {
+  const { numColumns, counts, entries } = totals
+  // Filtered rows are a subset of all rows: with the same length they are the
+  // same rows (e.g. only sorted), so the totals already are the filtered
+  // counts — no second pass needed.
+  if (inputFiltered.length === allRowsCount) {
+    return {
+      counts: null,
+      columnTypes: totals.types.map(columnTypeOf),
+      extras: [],
+    }
+  }
+
+  const filteredCounts: Uint32Array[] = []
+  const types: Set<string>[] = []
+  for (let c = 0; c < numColumns; c++) {
+    filteredCounts.push(new Uint32Array(entries[c].length))
+    types.push(new Set())
+  }
+  // Values only present in the filtered rows (not expected as filtered rows
+  // are a subset of all rows, but don't lose them if a caller passes others)
+  let extraValues: Record<string, ColumnValues>[] | null = null
+  const addValue = (c: number, countValue: any, cellValue: any) => {
+    const key = countValue ?? ""
+    if (typeof key === "symbol") return
+    const infos = counts[c].get(key)
+    if (infos) {
+      filteredCounts[c][infos.index]++
+      return
+    }
+    extraValues ??= filteredCounts.map(() => Object.create(null))
+    const extra = extraValues[c][key]
+    if (extra) {
+      extra.valueCountFiltered++
+    } else {
+      extraValues[c][key] = {
+        valueName: String(key),
+        valueCountTotal: 0,
+        valueCountFiltered: 1,
+        value: countValue,
+        originalValue: cellValue,
+        preTransformValue: cellValue,
+      }
+    }
+  }
+  for (let r = 0; r < inputFiltered.length; r++) {
+    const row = inputFiltered[r]
+    const length = row.length < numColumns ? row.length : numColumns
+    for (let c = 0; c < length; c++) {
+      const value = row[c]
+      if (isNonEmptyArray(value)) {
+        for (let i = 0; i < value.length; i++) addValue(c, value[i], value)
+      } else {
+        addValue(c, value, value)
+      }
+      addType(types[c], value)
+    }
+  }
+
+  const extras: FilteredValueCounts["extras"] = []
+  if (extraValues) {
+    for (let c = 0; c < numColumns; c++) {
+      for (const valueName in (extraValues as Record<string, ColumnValues>[])[
+        c
+      ]) {
+        extras.push({ columnIndex: c, value: extraValues![c][valueName] })
+      }
+    }
+  }
+  return {
+    counts: filteredCounts,
+    columnTypes: types.map(columnTypeOf),
+    extras,
+  }
+}
+
+/**
+ * Combines the filter-independent column values with filtered counts into
+ * ColumnInfos. Unfiltered columns reuse the base value arrays as they are.
+ */
+export function assembleColumnInfos(
+  headers: string[],
+  bases: ColumnValuesBase[],
+  filtered: FilteredValueCounts,
+): ColumnInfos[] {
+  const columnInfos: ColumnInfos[] = []
+  for (let columnIndex = 0; columnIndex < bases.length; columnIndex++) {
+    const base = bases[columnIndex]
+    const counts = filtered.counts?.[columnIndex]
+    let columnValues = base.values
+    if (counts) {
+      columnValues = []
+      for (let i = 0; i < base.values.length; i++) {
+        const v = base.values[i]
+        columnValues.push({
+          valueName: v.valueName,
+          valueCountTotal: v.valueCountTotal,
+          valueCountFiltered: counts[i],
+          value: v.value,
+          originalValue: v.originalValue,
+          preTransformValue: v.preTransformValue,
+        })
+      }
+    }
+    let valuesMaxLength = base.valuesMaxLength
+    let hasExtras = false
+    for (const extra of filtered.extras) {
+      if (extra.columnIndex !== columnIndex) continue
+      if (!hasExtras) columnValues = columnValues.slice()
+      hasExtras = true
+      columnValues.push(extra.value)
+    }
+    if (hasExtras) {
+      valuesMaxLength = getMaxStringLength(columnValues.map((v) => v.valueName))
+    }
+    columnInfos.push({
+      columnIndex,
+      columnName: headers[columnIndex],
+      columnValues,
+      valuesMaxLength,
+      isEmptyColumn: valuesMaxLength === 0,
+      columnType: filtered.columnTypes[columnIndex],
+    })
+  }
+  return columnInfos
+}
 
 export function countValues(
   headers: string[],
   input: any[][],
   inputFiltered: any[][],
   originalRows?: any[][],
+  /** Totals precomputed by `countValueTotals` over `input` (skips recounting all rows) */
+  totals?: ValueCountTotals,
 ): ColumnInfos[] {
   console.time("countValues")
-  // Null-prototype maps: cell values like "__proto__"/"constructor" must not resolve via the prototype
-  // chain (previously skipped init and wrote NaN onto Object.prototype, losing those counts)
-  const countsPerColumn: CountMap[] = headers.map((v, i) => Object.create(null))
-  const typesPerColumn: Set<string>[] = headers.map((v, i) => new Set())
-
-  const countConfigs: Array<{
-    input: any[][]
-    name: "valueCountTotal" | "valueCountFiltered"
-    inferType: boolean
-  }> = [
-    {
-      input: input,
-      name: "valueCountTotal",
-      inferType: false,
-    },
-    {
-      input: inputFiltered,
-      name: "valueCountFiltered",
-      inferType: true,
-    },
-  ]
-
-  for (const countConfig of countConfigs) {
-    for (const [rowIndex, row] of countConfig.input.entries()) {
-      // console.log(row);
-      for (const [valueIndex, value] of row.entries()) {
-        // const currentColumn = headers[valueIndex];
-        // Do not crash on oversized rows which do not have a header
-        if (countsPerColumn[valueIndex]) {
-          // Flatten arrays to allow filtering for individual members instead of string representation of array (on first level only)
-          for (const flattenedValue of isNonEmptyArray(value)
-            ? value
-            : [value]) {
-            // Count null / undefined as empty string, will show up all as "empty" category then (assumed to be better UX for the simple facet filtering)
-            const valueCountKey = flattenedValue ?? ""
-            let valueCounts = countsPerColumn[valueIndex][valueCountKey]
-
-            // Init count values
-            if (!valueCounts) {
-              // For cells a transformer touched, `originalRows[rowIndex][valueIndex]`
-              // holds the pre-transform cell value (captured at first touch);
-              // for untouched cells it's absent, so fall back to `value` (which
-              // is then already pristine). Presence check via `in` so a pristine
-              // null/undefined isn't mistaken for "not captured". Only the
-              // total-count pass is aligned with originalRows (filtered pass
-              // uses different row indices), and init always happens in the
-              // total pass since filtered ⊆ total.
-              const originalRow = originalRows?.[rowIndex]
-              const preTransformValue =
-                originalRow && valueIndex in originalRow
-                  ? originalRow[valueIndex]
-                  : value
-              valueCounts = {
-                valueCountTotal: 0,
-                valueCountFiltered: 0,
-                value: flattenedValue, // Preserve original value (w/o converting to string)
-                originalValue: value, // Need to keep the unflattened value for transformer case
-                preTransformValue,
-              }
-              countsPerColumn[valueIndex][valueCountKey] = valueCounts
-            }
-
-            valueCounts[countConfig.name] = valueCounts[countConfig.name] + 1
-          }
-          if (countConfig.inferType) {
-            if (
-              typesPerColumn[valueIndex] &&
-              !isNil(value) &&
-              !(value === "")
-            ) {
-              // console.log(value, value.constructor.name)
-              typesPerColumn[valueIndex].add(value.constructor.name)
-            }
-          }
-        }
-      }
-    }
+  if (!totals || totals.numColumns !== headers.length) {
+    totals = countValueTotals(headers.length, input, originalRows)
   }
-
-  const columnInfos = countsPerColumn.map((v, i) => {
-    const columnIndex = i
-    const columnName = headers[columnIndex]
-    const columnValues = Object.entries(v).map((e) => ({
-      valueName: e[0],
-      valueCountTotal: e[1].valueCountTotal,
-      valueCountFiltered: e[1].valueCountFiltered,
-      value: e[1].value,
-      originalValue: e[1].originalValue,
-      preTransformValue: e[1].preTransformValue,
-    }))
-
-    const valuesMaxLength = getMaxStringLength(
-      columnValues.map((v) => v.valueName),
-    )
-
-    const isEmptyColumn = valuesMaxLength === 0
-
-    // When the filtered pass empties a column's type set (e.g. a filter
-    // excluded every row of that column), fall back to "any" rather than
-    // leaving columnType undefined under the non-null assertion below.
-    const columnType =
-      typesPerColumn[columnIndex].size === 1
-        ? typesPerColumn[columnIndex].values().next().value
-        : "any"
-    const safeColumnType = columnType ?? "any"
-    return {
-      columnIndex,
-      columnName,
-      columnValues,
-      valuesMaxLength,
-      isEmptyColumn,
-      columnType: safeColumnType,
-    }
-  })
-
+  const columnInfos = assembleColumnInfos(
+    headers,
+    getColumnValuesBases(totals),
+    countFilteredValues(totals, input.length, inputFiltered),
+  )
   console.timeEnd("countValues")
-
-  // console.log("typesPerColumn", typesPerColumn)
-  // console.log("columnInfos", columnInfos)
-
   return columnInfos
 }
 
@@ -1345,19 +1562,56 @@ export function createSearchMatcher(
     }
     return {
       matches: (cell) =>
-        re.test(valueAsString(cell)) || re.test(valueAsStringFormatted(cell)),
+        re.test(valueAsString(cell)) ||
+        (hasDistinctFormatting(cell) && re.test(valueAsStringFormatted(cell))),
     }
   }
 
   const needle = options.caseSensitive ? term : term.toLowerCase()
-  const contains = (s: string) =>
-    options.caseSensitive
-      ? s.includes(needle)
-      : s.toLowerCase().includes(needle)
+  const contains = options.caseSensitive
+    ? (s: string) => s.includes(needle)
+    : (s: string) => s.toLowerCase().includes(needle)
+  // Formatting numbers (Intl) is the most expensive part of searching; it can
+  // only produce a match if the needle consists of characters a formatted
+  // number can contain at all (digits, separators, sign, ...)
+  const needleCanMatchFormattedNumber = isFormattedNumberText(needle)
   return {
-    matches: (cell) =>
-      contains(valueAsString(cell)) || contains(valueAsStringFormatted(cell)),
+    matches: (cell) => {
+      if (contains(valueAsString(cell))) return true
+      if (typeof cell === "number") {
+        return (
+          needleCanMatchFormattedNumber &&
+          contains(valueAsStringFormatted(cell))
+        )
+      }
+      return cell instanceof Date && contains(valueAsStringFormatted(cell))
+    },
   }
+}
+
+/** Whether valueAsStringFormatted(v) can differ from valueAsString(v):
+ * formatted numbers/dates, and "" for null/undefined (matters for regexes like ^$) */
+function hasDistinctFormatting(v: any): boolean {
+  return typeof v === "number" || v instanceof Date || v == null
+}
+
+let formattedNumberChars: Set<string> | null = null
+
+/** Whether every character of `text` can occur in a number formatted by
+ * valueAsStringFormatted (in both letter cases, as the needle may be lowercased) */
+function isFormattedNumberText(text: string): boolean {
+  if (!formattedNumberChars) {
+    const sample =
+      defaultNumberFormatter.format(-1234567890.123) +
+      defaultNumberFormatter.format(NaN) +
+      defaultNumberFormatter.format(Infinity) +
+      "0123456789-.,e+NaInfity"
+    formattedNumberChars = new Set(sample + sample.toLowerCase())
+  }
+  for (const char of text) {
+    if (!formattedNumberChars.has(char)) return false
+  }
+  return true
 }
 
 /**

@@ -12,3 +12,13 @@
 .data-table:focus {
   outline: none;
 }
+
+/* While ⌘ is pressed, a click copies the value (or opens a link): see DataTable onCellClick */
+.data-table.meta-pressed .cell:hover {
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.data-table.meta-pressed .cell-link:hover {
+  color: var(--color-blue-600);
+}

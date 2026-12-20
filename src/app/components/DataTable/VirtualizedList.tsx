@@ -14,39 +14,20 @@ import {
   valueTypeName,
   SortSetting,
 } from "@/utils"
-import {
-  Tooltip,
-  TooltipTrigger,
-  TooltipContent,
-} from "@/components/ui/tooltip"
+import { createPortal } from "react-dom"
 import { cva } from "class-variance-authority"
-import { cloneDeep } from "lodash-es"
 
 // See: https://github.com/bvaughn/react-window
 
 export interface RowProps {
   stickyIndices: number[]
-  hiddenColumns: number[]
+  hiddenColumns: Set<number>
   rows: any[]
-  selectedRow: number | null
   headerRow: string[]
-  columnsWidths: number[]
-  sortSetting: SortSetting | null
+  /** Link cells are rendered as links only while ⌘ is pressed */
   isMetaPressed: boolean
-  onValueCellPressed: ({
-    value,
-    valueAsString,
-  }: {
-    value: any
-    valueAsString: string
-  }) => void
-  onRowSelected: ({
-    rowIndex,
-    rowData,
-  }: {
-    rowIndex: number
-    rowData: any[]
-  }) => void
+  /** Click on a value cell; must be stable (rows are memoized) */
+  onCellClick: (rowIndex: number, value: any, e: React.MouseEvent) => void
 }
 
 export interface StickyRowProps {
@@ -110,14 +91,6 @@ const cellClass = cva(
         true: "text-gray-500 font-mono",
         false: "",
       },
-      isMetaPressed: {
-        true: "hover:underline cursor-pointer",
-        false: "",
-      },
-      isLink: {
-        true: "hover:text-blue-600 ",
-        false: "",
-      },
     },
   },
 )
@@ -131,190 +104,208 @@ const rowClasses = cva("flex flex-row", {
   },
 })
 
+// Row cells are memoized by react-window (shallow prop comparison), so
+// everything that changes often is kept out of the row props: the selection
+// outline and the ⌘-hover styling are applied via CSS on the table container,
+// column widths via CSS variables (`columnWidthVar`), and tooltips by a single
+// shared tooltip (CellTooltip) instead of one per cell. Only pressing or
+// releasing ⌘ re-renders the rows, to turn link cells into links and back.
 export const Row = ({
   index,
   style,
   stickyIndices,
   rows,
-  selectedRow,
   headerRow,
   hiddenColumns,
-  columnsWidths,
   isMetaPressed,
-  onValueCellPressed,
-  onRowSelected,
+  onCellClick,
 }: RowComponentProps<RowProps>) => {
   if (stickyIndices.includes(index)) {
     return null
   }
+
+  const row = rows[index]
 
   return (
     <div
       className={rowClasses({
         isOdd: index % 2 === 0,
       })}
-      style={{
-        ...style,
-        outline:
-          index === selectedRow
-            ? "1px dotted var(--color-blue-900)"
-            : undefined,
-        outlineOffset: index === selectedRow ? "-1px" : undefined,
-      }}
+      style={style}
+      data-row={index}
     >
       {headerRow.map((header: any, vi: number) => {
-        const v = rows[index][vi]
-        if (hiddenColumns.includes(vi)) {
+        if (hiddenColumns.has(vi)) {
           return null
-        } else {
-          const _valueAsStringFormatted = valueAsStringFormatted(v)
-          const _valueAsStringRow = "" + v
-          let isEmpty = false
-          let valueCell
-
-          const isTypedValue = typeof v !== "string"
-
-          let isNumber = false
-          let isBigInt = false
-          let isDate = false
-          let isArray = false
-          let booleanTrue = false
-          let booleanFalse = false
-
-          if (isTypedValue) {
-            if (typeof v === "number") {
-              isNumber = true
-            } else if (v === true) {
-              booleanTrue = true
-            } else if (v === false) {
-              booleanFalse = true
-            } else if (v instanceof Date) {
-              isDate = true
-            } else if (isNonEmptyArray(v)) {
-              isArray = true
-            } else if (typeof v === "bigint") {
-              isBigInt = true
-            }
-          }
-
-          if (_valueAsStringFormatted || isArray) {
-            valueCell = _valueAsStringFormatted
-          } else {
-            valueCell = "empty"
-            isEmpty = true
-          }
-          let tooltipValue = ""
-          let tooltipValueIsEmpty = false
-
-          const tooltipTypeName = valueTypeName(v)
-
-          if (!isEmpty) {
-            // Show the formatted value (e.g. grouped digits for large numbers) in the
-            // tooltip as well — the raw string is hard to read for big numbers.
-            tooltipValue = _valueAsStringFormatted || _valueAsStringRow
-          } else {
-            tooltipValue = "empty"
-            tooltipValueIsEmpty = true
-          }
-
-          const cellContent = (
-            <>
-              <div className="font-medium break-all flex justify-between gap-4 items-end">
-                <span
-                  className={`whitespace-pre-wrap ${
-                    tooltipValueIsEmpty ? "font-mono text-gray-500" : ""
-                  }`}
-                >
-                  {tooltipValue}
-                </span>
-                <span className="font-normal font-mono text-[0.65rem] text-gray-500 shrink-0 translate-y-[2px]">
-                  {tooltipTypeName}
-                </span>
-              </div>
-              <div className="border-t border-gray-200 my-2" />
-              <div className="text-xs text-gray-500">
-                Column: <b>{header}</b>
-              </div>
-            </>
-          )
-
-          const highlightLinks = isMetaPressed && isLink(v)
-
-          if (highlightLinks) {
-            // Use actual links for link highlight such that e.g. "copy link" context menu features work out of the box
-            return (
-              <Tooltip key={vi} delayDuration={750}>
-                <TooltipTrigger asChild>
-                  <a
-                    data-column={header}
-                    className={cellClass({
-                      isNumber: false,
-                      booleanTrue,
-                      booleanFalse,
-                      isArray,
-                      isEmpty,
-                      isMetaPressed,
-                      isLink: true,
-                    })}
-                    style={{
-                      width: columnsWidths[vi],
-                    }}
-                    href={valueCell}
-                    target="_blank"
-                  >
-                    {valueCell}
-                  </a>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" align="start" sideOffset={4}>
-                  {cellContent}
-                </TooltipContent>
-              </Tooltip>
-            )
-          } else {
-            return (
-              <Tooltip key={vi} delayDuration={750}>
-                <TooltipTrigger asChild>
-                  <span
-                    data-column={header}
-                    className={cellClass({
-                      isNumber,
-                      isBigInt,
-                      isArray,
-                      isDate,
-                      booleanTrue,
-                      booleanFalse,
-                      isEmpty,
-                      isMetaPressed,
-                    })}
-                    style={{
-                      width: columnsWidths[vi],
-                    }}
-                    onClick={() => {
-                      if (isMetaPressed) {
-                        onValueCellPressed({
-                          value: v,
-                          valueAsString: _valueAsStringFormatted,
-                        })
-                      } else {
-                        onRowSelected({
-                          rowIndex: index,
-                          rowData: cloneDeep(rows[index]),
-                        })
-                      }
-                    }}
-                  >
-                    {valueCell}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" align="start" sideOffset={4}>
-                  {cellContent}
-                </TooltipContent>
-              </Tooltip>
-            )
-          }
         }
+        const v = row[vi]
+        const cell = getCellDisplay(v)
+        const asLink = isMetaPressed && isLink(v)
+        const className = cellClass({
+          isNumber: cell.isNumber,
+          isBigInt: cell.isBigInt,
+          isArray: cell.isArray,
+          isDate: cell.isDate,
+          booleanTrue: cell.booleanTrue,
+          booleanFalse: cell.booleanFalse,
+          isEmpty: cell.isEmpty,
+        })
+        const cellStyle = { width: `var(${columnWidthVar(vi)})` }
+        const onClick = (e: React.MouseEvent) => onCellClick(index, v, e)
+
+        // While ⌘ is pressed, use actual links for link values such that e.g.
+        // "copy link" context menu features work out of the box; ⌘-click
+        // opens the link (see onCellClick)
+        return asLink ? (
+          <a
+            key={vi}
+            data-column={header}
+            data-col={vi}
+            className={`${className} cell cell-link`}
+            style={cellStyle}
+            href={cell.text}
+            target="_blank"
+            onClick={onClick}
+          >
+            {cell.text}
+          </a>
+        ) : (
+          <span
+            key={vi}
+            data-column={header}
+            data-col={vi}
+            className={`${className} cell`}
+            style={cellStyle}
+            onClick={onClick}
+          >
+            {cell.text}
+          </span>
+        )
       })}
     </div>
+  )
+}
+
+/** CSS variable holding the width of the given column (set on the table container) */
+export function columnWidthVar(columnIndex: number) {
+  return `--column-width-${columnIndex}`
+}
+
+export function getCellDisplay(v: any) {
+  const formatted = valueAsStringFormatted(v)
+
+  let isNumber = false
+  let isBigInt = false
+  let isDate = false
+  let isArray = false
+  let booleanTrue = false
+  let booleanFalse = false
+
+  if (typeof v !== "string") {
+    if (typeof v === "number") {
+      isNumber = true
+    } else if (v === true) {
+      booleanTrue = true
+    } else if (v === false) {
+      booleanFalse = true
+    } else if (v instanceof Date) {
+      isDate = true
+    } else if (isNonEmptyArray(v)) {
+      isArray = true
+    } else if (typeof v === "bigint") {
+      isBigInt = true
+    }
+  }
+
+  const isEmpty = !(formatted || isArray)
+  return {
+    text: isEmpty ? "empty" : formatted,
+    isEmpty,
+    isNumber,
+    isBigInt,
+    isDate,
+    isArray,
+    booleanTrue,
+    booleanFalse,
+  }
+}
+
+/**
+ * One tooltip for all table cells (a Radix tooltip per cell made every row
+ * render expensive). Shown for the hovered cell after a delay; moving on to
+ * another cell while it's open updates it right away.
+ */
+export const CellTooltip = ({
+  target,
+}: {
+  target: { element: HTMLElement; value: any; header: string } | null
+}) => {
+  const tooltipRef = React.useRef<HTMLDivElement>(null)
+  const [position, setPosition] = React.useState<{
+    left: number
+    top: number
+  } | null>(null)
+
+  React.useLayoutEffect(() => {
+    if (!target || !tooltipRef.current) {
+      setPosition(null)
+      return
+    }
+    const SideOffset = 4
+    const ViewportPadding = 8
+    const cellRect = target.element.getBoundingClientRect()
+    const tooltipRect = tooltipRef.current.getBoundingClientRect()
+    // Below the cell, aligned to its start; flipped above / shifted left when
+    // it would leave the viewport
+    let top = cellRect.bottom + SideOffset
+    if (top + tooltipRect.height > window.innerHeight - ViewportPadding) {
+      top = Math.max(
+        ViewportPadding,
+        cellRect.top - SideOffset - tooltipRect.height,
+      )
+    }
+    const left = Math.max(
+      ViewportPadding,
+      Math.min(
+        cellRect.left,
+        window.innerWidth - ViewportPadding - tooltipRect.width,
+      ),
+    )
+    setPosition({ left, top })
+  }, [target])
+
+  if (!target) return null
+
+  const cell = getCellDisplay(target.value)
+  return createPortal(
+    <div
+      ref={tooltipRef}
+      role="tooltip"
+      className="fixed z-50 max-w-md rounded-md border border-gray-200 bg-white p-3 text-gray-950 shadow-md pointer-events-none animate-in fade-in-0 zoom-in-95"
+      style={{
+        left: position?.left ?? 0,
+        top: position?.top ?? 0,
+        visibility: position ? "visible" : "hidden",
+      }}
+    >
+      <div className="font-medium break-all flex justify-between gap-4 items-end">
+        <span
+          className={`whitespace-pre-wrap ${
+            cell.isEmpty ? "font-mono text-gray-500" : ""
+          }`}
+        >
+          {cell.isEmpty ? "empty" : cell.text}
+        </span>
+        <span className="font-normal font-mono text-[0.65rem] text-gray-500 shrink-0 translate-y-[2px]">
+          {valueTypeName(target.value)}
+        </span>
+      </div>
+      <div className="border-t border-gray-200 my-2" />
+      <div className="text-xs text-gray-500">
+        Column: <b>{target.header}</b>
+      </div>
+    </div>,
+    document.body,
   )
 }
 

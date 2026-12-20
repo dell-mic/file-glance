@@ -17,6 +17,8 @@
     "test:unit": "bun test test/unit",
     "test:e2e": "bunx playwright install && bunx playwright test",
     "test:e2e:quick": "bunx playwright test --project=chromium",
+    "test:e2e:memory": "bunx playwright test MemoryFootprint --project=chromium",
+    "test:e2e:timings": "TIMING_TEST=1 bunx playwright test InteractionTimings --project=chromium",
     "test:e2e:updateSnapshots": "bunx playwright test --update-snapshots"
   },
   "dependencies": {

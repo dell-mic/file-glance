@@ -1,5 +1,5 @@
 import { orderBy, uniq } from "lodash-es"
-import React, { useEffect, useState, useMemo, useRef } from "react"
+import React, { useCallback, useEffect, useState, useMemo, useRef } from "react"
 import { AutoSizer } from "react-virtualized-auto-sizer"
 import { List, useListRef } from "react-window"
 
@@ -22,11 +22,18 @@ import { Modal } from "../../../components/ui/Modal"
 import { Button } from "../../../components/ui/button"
 import { Input } from "../../../components/ui/input"
 import useWindowDimensions from "../../../hooks/useWindowDimensions"
-import { Row, StickyRow } from "./VirtualizedList"
+import {
+  CellTooltip,
+  columnWidthVar,
+  Row,
+  RowProps,
+  StickyRow,
+} from "./VirtualizedList"
 import { useToast } from "@/hooks/use-toast"
 import { clipboardAvailable, clipboardUnavailableHint } from "@/constants"
 import {
   getScrollbarWidth,
+  isLink,
   SortSetting,
   valueAsStringFormatted,
   rowToJson,
@@ -108,6 +115,7 @@ export const DataTable = (props: {
 
   const RowHeight = 20 // px
   const OverScanScroll = 5
+  const OverscanCount = 10
 
   useEffect(() => {
     // Start loading the (large) Monaco chunk in the background so opening the
@@ -262,6 +270,123 @@ export const DataTable = (props: {
   // console.log("estimatedRowsDisplayed", estimatedRowsDisplayed)
 
   const tableWidth = `${tableWidthPx}px`
+
+  // Column widths as CSS variables on the container: resizing a column then
+  // doesn't re-render the (memoized) rows
+  const columnWidthStyle: Record<string, string> = {}
+  for (let i = 0; i < columnWidthsPx.length; i++) {
+    columnWidthStyle[columnWidthVar(i)] = `${columnWidthsPx[i]}px`
+  }
+
+  const hiddenColumnsSet = useMemo(
+    () => new Set(hiddenColumns),
+    [hiddenColumns],
+  )
+
+  // Stable, as rows are memoized: reads ⌘ from the event instead of state
+  const onCellClick = useCallback(
+    (rowIndex: number, value: any, e: React.MouseEvent) => {
+      if (e.metaKey) {
+        // ⌘-click on a link: let the browser open it
+        if (isLink(value)) return
+        navigator.clipboard.writeText("" + value)
+        toast({
+          title: "Value copied to clipboard",
+        })
+      } else {
+        // Link cells are anchors while ⌘ is pressed: if it was released
+        // before clicking, select the row instead of opening the link
+        e.preventDefault()
+        setSelectedRow((current) => (rowIndex !== current ? rowIndex : null))
+        setNavigationDirection(null)
+      }
+    },
+    [toast],
+  )
+
+  const rowProps: RowProps = useMemo(
+    () => ({
+      stickyIndices: StickyIndices,
+      hiddenColumns: hiddenColumnsSet,
+      rows,
+      headerRow: props.headerRow,
+      isMetaPressed,
+      onCellClick,
+    }),
+    [hiddenColumnsSet, rows, props.headerRow, isMetaPressed, onCellClick],
+  )
+
+  // Shared cell tooltip (one per table instead of one per cell)
+  const [tooltipTarget, setTooltipTarget] = useState<{
+    element: HTMLElement
+    value: any
+    header: string
+  } | null>(null)
+  const tooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Cell the pending (delayed) tooltip is for
+  const tooltipPendingElementRef = useRef<HTMLElement | null>(null)
+  const TooltipDelayMs = 750
+  const hideTooltip = useCallback(() => {
+    tooltipPendingElementRef.current = null
+    if (tooltipTimerRef.current) {
+      clearTimeout(tooltipTimerRef.current)
+      tooltipTimerRef.current = null
+    }
+    setTooltipTarget(null)
+  }, [])
+  useEffect(() => hideTooltip, [hideTooltip])
+  // The hovered cell's row may be gone (filtered, sorted) or recycled
+  const [prevTooltipRows, setPrevTooltipRows] = useState(rows)
+  if (prevTooltipRows !== rows) {
+    setPrevTooltipRows(rows)
+    setTooltipTarget(null)
+  }
+  // A pending tooltip captured its value from the old rows: drop it too
+  useEffect(() => {
+    tooltipPendingElementRef.current = null
+    if (tooltipTimerRef.current) {
+      clearTimeout(tooltipTimerRef.current)
+      tooltipTimerRef.current = null
+    }
+  }, [rows])
+  // Pointer MOVE (like Radix tooltips), not over: content appearing under a
+  // resting pointer (e.g. right after loading a file) must not open it
+  const handleCellPointerMove = (e: React.PointerEvent) => {
+    const element = (e.target as HTMLElement).closest?.(
+      "[data-col]",
+    ) as HTMLElement | null
+    const rowElement = element?.parentElement
+    const rowIndex = Number(rowElement?.dataset.row)
+    const columnIndex = Number(element?.dataset.col)
+    if (!element || !Number.isInteger(rowIndex) || !rows[rowIndex]) {
+      hideTooltip()
+      return
+    }
+    if (
+      tooltipTarget?.element === element ||
+      tooltipPendingElementRef.current === element
+    )
+      return
+    const target = {
+      element,
+      value: rows[rowIndex][columnIndex],
+      header: props.headerRow[columnIndex],
+    }
+    if (tooltipTimerRef.current) clearTimeout(tooltipTimerRef.current)
+    tooltipTimerRef.current = null
+    tooltipPendingElementRef.current = null
+    if (tooltipTarget) {
+      // Already showing: move on right away
+      setTooltipTarget(target)
+    } else {
+      tooltipPendingElementRef.current = element
+      tooltipTimerRef.current = setTimeout(() => {
+        tooltipTimerRef.current = null
+        tooltipPendingElementRef.current = null
+        setTooltipTarget(target)
+      }, TooltipDelayMs)
+    }
+  }
 
   const [popoverAnchorElement, setPopoverAnchorElement] =
     React.useState<HTMLElement | null>(null)
@@ -578,15 +703,27 @@ export const DataTable = (props: {
 
   return (
     <div
-      className="data-table h-full overflow-x-auto overflow-y-hidden border border-gray-300 rounded-md shadow-xs"
+      className={`data-table h-full overflow-x-auto overflow-y-hidden border border-gray-300 rounded-md shadow-xs ${
+        isMetaPressed ? "meta-pressed" : ""
+      }`}
       style={{
         ...props.style,
+        ...columnWidthStyle,
         paddingBottom: isOverFlowingHorizontally ? scrollbarWidth : undefined, // Make space for horizontal scrollbar, such that it does not overlap content
       }}
       data-testid="DataTable"
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      onPointerMove={handleCellPointerMove}
+      onPointerLeave={hideTooltip}
+      onPointerDown={hideTooltip}
+      onScrollCapture={hideTooltip}
     >
+      {/* Selection outline via CSS, so selecting doesn't re-render the rows */}
+      {selectedRow !== null && (
+        <style>{`.data-table [data-row="${selectedRow}"] { outline: 1px dotted var(--color-blue-900); outline-offset: -1px; }`}</style>
+      )}
+      <CellTooltip target={tooltipTarget} />
       {!!popoverAnchorElement && (
         <MenuPopover
           id={"columnPopover"}
@@ -714,27 +851,8 @@ export const DataTable = (props: {
             rowCount={rows.length}
             rowHeight={RowHeight}
             rowComponent={Row}
-            overscanCount={50}
-            rowProps={{
-              stickyIndices: [0],
-              hiddenColumns,
-              rows,
-              selectedRow,
-              headerRow: props.headerRow,
-              columnsWidths: columnWidthsPx,
-              sortSetting: props.sortSetting,
-              isMetaPressed,
-              onValueCellPressed: ({ value }) => {
-                navigator.clipboard.writeText("" + value)
-                toast({
-                  title: "Value copied to clipboard",
-                })
-              },
-              onRowSelected: ({ rowIndex }) => {
-                setSelectedRow(rowIndex !== selectedRow ? rowIndex : null)
-                setNavigationDirection(null)
-              },
-            }}
+            overscanCount={OverscanCount}
+            rowProps={rowProps}
             style={{ width: tableWidth, height: height ?? 0 }}
           >
             <StickyRow
@@ -771,6 +889,9 @@ export const DataTable = (props: {
     </div>
   )
 }
+
+/** Index 0 of the rows is the header (rendered by StickyRow) */
+const StickyIndices = [0]
 
 function sampleValuesFromArray(data: any[]) {
   if (data.length <= 5) return data
