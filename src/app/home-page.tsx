@@ -146,6 +146,10 @@ export default function Home() {
 
   const [openAccordions, setOpenAccordions] = React.useState<number[]>([])
   const [hiddenColumns, setHiddenColumns] = React.useState<number[]>([])
+  // Value Inspector column filter (pure view state). A ref, not state: the
+  // inspector is remounted on header changes and must get the filter back,
+  // but typing must not re-render the whole page. Reset on new data.
+  const inspectorColumnFilterRef = React.useRef("")
   // const [columnValueCounts, setColumnValueCounts] = React.useState<
   //   ColumnInfos[]
   // >([])
@@ -877,6 +881,7 @@ export default function Home() {
     setHeaderRow(headerRow)
     setAllRows(data)
     setColumnRenames({})
+    inspectorColumnFilterRef.current = ""
 
     // Set displayed data from raw data to display something immediately (will be updated after background calculation finishes)
     setDisplayedHeader(headerRow)
@@ -2227,6 +2232,11 @@ export default function Home() {
                         setHiddenColumns(
                           addOrRemove(hiddenColumns, columnIndex),
                         )
+                      }}
+                      onSetHiddenColumns={setHiddenColumns}
+                      initialColumnFilter={inspectorColumnFilterRef.current}
+                      onColumnFilterChange={(filter) => {
+                        inspectorColumnFilterRef.current = filter
                       }}
                       totalRowCount={allRows.length}
                       filteredRowCount={displayedDataFiltered.length}

@@ -6,6 +6,16 @@ import { ColumnFilter, FilterValue, isMacOS } from "@/utils"
 import TipsCarousel from "./TipsCarousel/TipsCarousel"
 import { MenuPopover } from "../../components/ui/Popover"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  COLUMN_FILTER_THRESHOLD,
+  filterColumns,
+  formatColumnFilterCounts,
+  getColumnFilterCounts,
+  hideAllColumns,
+  isColumnFilterActive,
+  showAllColumns,
+} from "@/columnFilter"
 import { Kbd } from "@/components/ui/kbd"
 import {
   Tooltip,
@@ -46,6 +56,12 @@ export const ValuesInspector = (props: {
   onToggleAccordion: (index: number) => void
   hiddenColumns: number[]
   onToggleColumnVisibility: (index: number) => void
+  onSetHiddenColumns: (hiddenColumns: number[]) => void
+  /** Column filter to start with (the inspector is remounted on header
+   * changes, e.g. renames; the filter is name-based and must survive that) */
+  initialColumnFilter?: string
+  /** Called with the raw filter input on every change */
+  onColumnFilterChange?: (filter: string) => void
   totalRowCount: number
   filteredRowCount: number
 }) => {
@@ -77,12 +93,43 @@ export const ValuesInspector = (props: {
     [props.columnValueCounts],
   )
 
+  const showColumnFilter =
+    props.columnValueCounts.length > COLUMN_FILTER_THRESHOLD
+  // Debounced filter applied to the (expensive) accordion list. The raw input
+  // lives in ColumnFilterBar so keystrokes only re-render the bar.
+  const [columnFilter, setColumnFilter] = React.useState(
+    props.initialColumnFilter ?? "",
+  )
+  const effectiveColumnFilter = showColumnFilter ? columnFilter : ""
+
+  const displayedColumns = React.useMemo(
+    () => filterColumns(props.columnValueCounts, effectiveColumnFilter),
+    [props.columnValueCounts, effectiveColumnFilter],
+  )
+
   return (
     <div
       className="w-96 flex shrink-0 flex-col gap-2 mb-2 pr-1 overflow-y-auto"
       style={{ scrollbarWidth: "thin" }}
     >
-      {props.columnValueCounts.slice(0, MaxColumnsToDisplay).map((column) => (
+      {showColumnFilter && (
+        <ColumnFilterBar
+          columns={props.columnValueCounts}
+          hiddenColumns={props.hiddenColumns}
+          initialFilter={columnFilter}
+          onFilterInputChange={props.onColumnFilterChange}
+          onFilterChange={setColumnFilter}
+          onSetHiddenColumns={props.onSetHiddenColumns}
+        />
+      )}
+      {showColumnFilter &&
+        isColumnFilterActive(effectiveColumnFilter) &&
+        displayedColumns.length === 0 && (
+          <div className="text-sm text-gray-500 italic px-1">
+            No columns match the filter.
+          </div>
+        )}
+      {displayedColumns.slice(0, MaxColumnsToDisplay).map((column) => (
         <ColumnAccordion
           key={`${column.columnIndex}_${column.columnName}`}
           column={column}
@@ -135,6 +182,96 @@ export const ValuesInspector = (props: {
       ))}
 
       <TipsCarousel></TipsCarousel>
+    </div>
+  )
+}
+
+const ColumnFilterBar = (props: {
+  columns: ColumnInfos[]
+  hiddenColumns: number[]
+  initialFilter: string
+  /** Raw (undebounced) input value, on every change */
+  onFilterInputChange?: (value: string) => void
+  /** Debounced filter for the list */
+  onFilterChange: (value: string) => void
+  onSetHiddenColumns: (hiddenColumns: number[]) => void
+}) => {
+  const { columns, hiddenColumns, onFilterChange } = props
+  const [filterInput, setFilterInput] = React.useState(props.initialFilter)
+  React.useEffect(() => {
+    const timeout = setTimeout(() => onFilterChange(filterInput), 150)
+    return () => clearTimeout(timeout)
+  }, [filterInput, onFilterChange])
+  const changeFilterInput = (value: string) => {
+    setFilterInput(value)
+    props.onFilterInputChange?.(value)
+  }
+
+  // Counts and actions use the raw input, not the debounced list filter:
+  // clicking "Hide all" right after typing must act on what is typed (not
+  // e.g. on the still empty filter, which would hide all columns).
+  const filter = filterInput
+  const counts = getColumnFilterCounts(columns, hiddenColumns, filter)
+  const hideAllResult = hideAllColumns(columns, hiddenColumns, filter)
+  const showAllResult = showAllColumns(columns, hiddenColumns, filter)
+  const filterActive = isColumnFilterActive(filter)
+  const scope = filterActive ? "matching " : ""
+  const applyHiddenColumns = (next: number[]) => {
+    onFilterChange(filterInput) // flush, so the list shows what was acted on
+    props.onSetHiddenColumns(next)
+  }
+
+  return (
+    <div
+      className="sticky top-0 z-10 bg-white flex flex-col gap-1 pb-1"
+      data-testid="ValueInspectorColumnFilter"
+    >
+      <div className="flex items-center gap-1">
+        <Input
+          type="search"
+          className="h-8 px-2"
+          placeholder="Spalten filtern..."
+          aria-label="Filter columns"
+          value={filterInput}
+          onChange={(e) => changeFilterInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && filterInput) {
+              e.stopPropagation()
+              changeFilterInput("")
+            }
+          }}
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 px-2 shrink-0"
+          disabled={hideAllResult === hiddenColumns}
+          title={
+            counts.visible <= 1
+              ? "At least one column must stay visible"
+              : `Hide all ${scope}visible columns (at least one column stays visible)`
+          }
+          onClick={() => applyHiddenColumns(hideAllResult)}
+        >
+          Hide all
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 px-2 shrink-0"
+          disabled={showAllResult === hiddenColumns}
+          title={`Show all ${scope}hidden columns`}
+          onClick={() => applyHiddenColumns(showAllResult)}
+        >
+          Show all
+        </Button>
+      </div>
+      <div
+        className="text-xs text-gray-500 px-1"
+        data-testid="ValueInspectorColumnCounts"
+      >
+        {formatColumnFilterCounts(counts)}
+      </div>
     </div>
   )
 }
