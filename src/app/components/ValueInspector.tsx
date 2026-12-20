@@ -23,6 +23,8 @@ import {
   TooltipContent,
 } from "@/components/ui/tooltip"
 import { AdjustmentsHorizontalIcon } from "@heroicons/react/24/outline"
+import { Search, X } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 type SortField = "name" | "count"
 type SortDirection = "asc" | "desc"
@@ -125,7 +127,7 @@ export const ValuesInspector = (props: {
       {showColumnFilter &&
         isColumnFilterActive(effectiveColumnFilter) &&
         displayedColumns.length === 0 && (
-          <div className="text-sm text-gray-500 italic px-1">
+          <div className="px-2 py-3 text-center text-xs text-gray-500">
             No columns match the filter.
           </div>
         )}
@@ -198,6 +200,7 @@ const ColumnFilterBar = (props: {
 }) => {
   const { columns, hiddenColumns, onFilterChange } = props
   const [filterInput, setFilterInput] = React.useState(props.initialFilter)
+  const inputRef = React.useRef<HTMLInputElement>(null)
   React.useEffect(() => {
     const timeout = setTimeout(() => onFilterChange(filterInput), 150)
     return () => clearTimeout(timeout)
@@ -221,56 +224,104 @@ const ColumnFilterBar = (props: {
     props.onSetHiddenColumns(next)
   }
 
+  const countParts = formatColumnFilterCounts(counts).split(" / ")
+  const actionButtonClass =
+    "h-7 shrink-0 px-2 text-xs font-normal text-gray-700 shadow-xs disabled:opacity-40"
+
   return (
-    <div
-      className="sticky top-0 z-10 bg-white flex flex-col gap-1 pb-1"
-      data-testid="ValueInspectorColumnFilter"
-    >
-      <div className="flex items-center gap-1">
-        <Input
-          type="search"
-          className="h-8 px-2"
-          placeholder="Spalten filtern..."
-          aria-label="Filter columns"
-          value={filterInput}
-          onChange={(e) => changeFilterInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && filterInput) {
-              e.stopPropagation()
-              changeFilterInput("")
-            }
-          }}
-        />
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 px-2 shrink-0"
-          disabled={hideAllResult === hiddenColumns}
-          title={
-            counts.visible <= 1
-              ? "At least one column must stay visible"
-              : `Hide all ${scope}visible columns (at least one column stays visible)`
-          }
-          onClick={() => applyHiddenColumns(hideAllResult)}
-        >
-          Hide all
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 px-2 shrink-0"
-          disabled={showAllResult === hiddenColumns}
-          title={`Show all ${scope}hidden columns`}
-          onClick={() => applyHiddenColumns(showAllResult)}
-        >
-          Show all
-        </Button>
-      </div>
+    // Sticky wrapper with an opaque bottom padding, so accordions scrolling
+    // underneath don't show through the gap below the toolbar (-mb-2 cancels
+    // the padding against the list's gap-2). [position:sticky] instead of the
+    // `sticky` utility: DataTable.css defines a global `.sticky` class (flex,
+    // centered) that would shrink and center the toolbar.
+    <div className="[position:sticky] top-0 z-10 -mb-2 bg-white pb-2">
       <div
-        className="text-xs text-gray-500 px-1"
-        data-testid="ValueInspectorColumnCounts"
+        className="flex flex-col gap-2 rounded-md border border-gray-200 bg-gray-50 p-2"
+        data-testid="ValueInspectorColumnFilter"
       >
-        {formatColumnFilterCounts(counts)}
+        <div className="relative flex items-center">
+          <Search
+            className="pointer-events-none absolute left-2.5 size-4 text-gray-400"
+            aria-hidden
+          />
+          <Input
+            ref={inputRef}
+            type="search"
+            className={cn(
+              "h-8 bg-white pl-8 text-sm shadow-none placeholder:text-gray-400 [&::-webkit-search-cancel-button]:hidden",
+              "focus-visible:border-gray-400 focus-visible:ring-2 focus-visible:ring-gray-200",
+              filterInput && "pr-8",
+            )}
+            placeholder="Spalten filtern..."
+            aria-label="Filter columns"
+            value={filterInput}
+            onChange={(e) => changeFilterInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && filterInput) {
+                e.stopPropagation()
+                changeFilterInput("")
+              }
+            }}
+          />
+          {filterInput && (
+            <button
+              type="button"
+              className="absolute right-1.5 flex size-5 items-center justify-center rounded-sm text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:ring-2 focus-visible:ring-gray-300 focus-visible:outline-hidden"
+              title="Clear filter (Esc)"
+              aria-label="Clear column filter"
+              onClick={() => {
+                changeFilterInput("")
+                inputRef.current?.focus()
+              }}
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className="min-w-0 truncate pl-0.5 text-xs text-gray-500 tabular-nums"
+            title={formatColumnFilterCounts(counts)}
+            data-testid="ValueInspectorColumnCounts"
+          >
+            {countParts.map((part, i) => (
+              <React.Fragment key={i}>
+                {i > 0 && <span className="text-gray-300">{" / "}</span>}
+                {i === 2 ? (
+                  <span className="font-medium text-gray-800">{part}</span>
+                ) : (
+                  part
+                )}
+              </React.Fragment>
+            ))}
+          </span>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <Button
+              variant="outline"
+              size="sm"
+              className={actionButtonClass}
+              disabled={hideAllResult === hiddenColumns}
+              title={
+                counts.visible <= 1
+                  ? "At least one column must stay visible"
+                  : `Hide all ${scope}visible columns (at least one column stays visible)`
+              }
+              onClick={() => applyHiddenColumns(hideAllResult)}
+            >
+              Hide all
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className={actionButtonClass}
+              disabled={showAllResult === hiddenColumns}
+              title={`Show all ${scope}hidden columns`}
+              onClick={() => applyHiddenColumns(showAllResult)}
+            >
+              Show all
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
   )
