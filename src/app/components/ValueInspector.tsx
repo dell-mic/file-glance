@@ -6,6 +6,16 @@ import { ColumnFilter, FilterValue, isMacOS } from "@/utils"
 import TipsCarousel from "./TipsCarousel/TipsCarousel"
 import { MenuPopover } from "../../components/ui/Popover"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  COLUMN_FILTER_THRESHOLD,
+  filterColumns,
+  formatColumnFilterCounts,
+  getColumnFilterCounts,
+  hideAllColumns,
+  isColumnFilterActive,
+  showAllColumns,
+} from "@/columnFilter"
 import { Kbd } from "@/components/ui/kbd"
 import {
   Tooltip,
@@ -13,6 +23,8 @@ import {
   TooltipContent,
 } from "@/components/ui/tooltip"
 import { AdjustmentsHorizontalIcon } from "@heroicons/react/24/outline"
+import { Search, X } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 type SortField = "name" | "count"
 type SortDirection = "asc" | "desc"
@@ -46,6 +58,12 @@ export const ValuesInspector = (props: {
   onToggleAccordion: (index: number) => void
   hiddenColumns: number[]
   onToggleColumnVisibility: (index: number) => void
+  onSetHiddenColumns: (hiddenColumns: number[]) => void
+  /** Column filter to start with (the inspector is remounted on header
+   * changes, e.g. renames; the filter is name-based and must survive that) */
+  initialColumnFilter?: string
+  /** Called with the raw filter input on every change */
+  onColumnFilterChange?: (filter: string) => void
   totalRowCount: number
   filteredRowCount: number
 }) => {
@@ -77,12 +95,43 @@ export const ValuesInspector = (props: {
     [props.columnValueCounts],
   )
 
+  const showColumnFilter =
+    props.columnValueCounts.length > COLUMN_FILTER_THRESHOLD
+  // Debounced filter applied to the (expensive) accordion list. The raw input
+  // lives in ColumnFilterBar so keystrokes only re-render the bar.
+  const [columnFilter, setColumnFilter] = React.useState(
+    props.initialColumnFilter ?? "",
+  )
+  const effectiveColumnFilter = showColumnFilter ? columnFilter : ""
+
+  const displayedColumns = React.useMemo(
+    () => filterColumns(props.columnValueCounts, effectiveColumnFilter),
+    [props.columnValueCounts, effectiveColumnFilter],
+  )
+
   return (
     <div
       className="w-96 flex shrink-0 flex-col gap-2 mb-2 pr-1 overflow-y-auto"
       style={{ scrollbarWidth: "thin" }}
     >
-      {props.columnValueCounts.slice(0, MaxColumnsToDisplay).map((column) => (
+      {showColumnFilter && (
+        <ColumnFilterBar
+          columns={props.columnValueCounts}
+          hiddenColumns={props.hiddenColumns}
+          initialFilter={columnFilter}
+          onFilterInputChange={props.onColumnFilterChange}
+          onFilterChange={setColumnFilter}
+          onSetHiddenColumns={props.onSetHiddenColumns}
+        />
+      )}
+      {showColumnFilter &&
+        isColumnFilterActive(effectiveColumnFilter) &&
+        displayedColumns.length === 0 && (
+          <div className="px-2 py-3 text-center text-xs text-gray-500">
+            No columns match the filter.
+          </div>
+        )}
+      {displayedColumns.slice(0, MaxColumnsToDisplay).map((column) => (
         <ColumnAccordion
           key={`${column.columnIndex}_${column.columnName}`}
           column={column}
@@ -135,6 +184,145 @@ export const ValuesInspector = (props: {
       ))}
 
       <TipsCarousel></TipsCarousel>
+    </div>
+  )
+}
+
+const ColumnFilterBar = (props: {
+  columns: ColumnInfos[]
+  hiddenColumns: number[]
+  initialFilter: string
+  /** Raw (undebounced) input value, on every change */
+  onFilterInputChange?: (value: string) => void
+  /** Debounced filter for the list */
+  onFilterChange: (value: string) => void
+  onSetHiddenColumns: (hiddenColumns: number[]) => void
+}) => {
+  const { columns, hiddenColumns, onFilterChange } = props
+  const [filterInput, setFilterInput] = React.useState(props.initialFilter)
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  React.useEffect(() => {
+    const timeout = setTimeout(() => onFilterChange(filterInput), 150)
+    return () => clearTimeout(timeout)
+  }, [filterInput, onFilterChange])
+  const changeFilterInput = (value: string) => {
+    setFilterInput(value)
+    props.onFilterInputChange?.(value)
+  }
+
+  // Counts and actions use the raw input, not the debounced list filter:
+  // clicking "Hide all" right after typing must act on what is typed (not
+  // e.g. on the still empty filter, which would hide all columns).
+  const filter = filterInput
+  const counts = getColumnFilterCounts(columns, hiddenColumns, filter)
+  const hideAllResult = hideAllColumns(columns, hiddenColumns, filter)
+  const showAllResult = showAllColumns(columns, hiddenColumns, filter)
+  const filterActive = isColumnFilterActive(filter)
+  const scope = filterActive ? "matching " : ""
+  const applyHiddenColumns = (next: number[]) => {
+    onFilterChange(filterInput) // flush, so the list shows what was acted on
+    props.onSetHiddenColumns(next)
+  }
+
+  const countParts = formatColumnFilterCounts(counts).split(" / ")
+  const actionButtonClass =
+    "h-7 shrink-0 px-2 text-xs font-normal text-gray-700 shadow-xs disabled:opacity-40"
+
+  return (
+    // Sticky wrapper with an opaque bottom padding, so accordions scrolling
+    // underneath don't show through the gap below the toolbar (-mb-2 cancels
+    // the padding against the list's gap-2). [position:sticky] instead of the
+    // `sticky` utility: DataTable.css defines a global `.sticky` class (flex,
+    // centered) that would shrink and center the toolbar.
+    <div className="[position:sticky] top-0 z-10 -mb-2 bg-white pb-2">
+      <div
+        className="flex flex-col gap-2 rounded-md border border-gray-200 bg-gray-50 p-2"
+        data-testid="ValueInspectorColumnFilter"
+      >
+        <div className="relative flex items-center">
+          <Search
+            className="pointer-events-none absolute left-2.5 size-4 text-gray-400"
+            aria-hidden
+          />
+          <Input
+            ref={inputRef}
+            type="search"
+            className={cn(
+              "h-8 bg-white pl-8 text-sm shadow-none placeholder:text-gray-400 [&::-webkit-search-cancel-button]:hidden",
+              "focus-visible:border-gray-400 focus-visible:ring-2 focus-visible:ring-gray-200",
+              filterInput && "pr-8",
+            )}
+            placeholder="Spalten filtern..."
+            aria-label="Filter columns"
+            value={filterInput}
+            onChange={(e) => changeFilterInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && filterInput) {
+                e.stopPropagation()
+                changeFilterInput("")
+              }
+            }}
+          />
+          {filterInput && (
+            <button
+              type="button"
+              className="absolute right-1.5 flex size-5 items-center justify-center rounded-sm text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:ring-2 focus-visible:ring-gray-300 focus-visible:outline-hidden"
+              title="Clear filter (Esc)"
+              aria-label="Clear column filter"
+              onClick={() => {
+                changeFilterInput("")
+                inputRef.current?.focus()
+              }}
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className="min-w-0 truncate pl-0.5 text-xs text-gray-500 tabular-nums"
+            title={formatColumnFilterCounts(counts)}
+            data-testid="ValueInspectorColumnCounts"
+          >
+            {countParts.map((part, i) => (
+              <React.Fragment key={i}>
+                {i > 0 && <span className="text-gray-300">{" / "}</span>}
+                {i === 2 ? (
+                  <span className="font-medium text-gray-800">{part}</span>
+                ) : (
+                  part
+                )}
+              </React.Fragment>
+            ))}
+          </span>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <Button
+              variant="outline"
+              size="sm"
+              className={actionButtonClass}
+              disabled={hideAllResult === hiddenColumns}
+              title={
+                counts.visible <= 1
+                  ? "At least one column must stay visible"
+                  : `Hide all ${scope}visible columns (at least one column stays visible)`
+              }
+              onClick={() => applyHiddenColumns(hideAllResult)}
+            >
+              Hide all
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className={actionButtonClass}
+              disabled={showAllResult === hiddenColumns}
+              title={`Show all ${scope}hidden columns`}
+              onClick={() => applyHiddenColumns(showAllResult)}
+            >
+              Show all
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
