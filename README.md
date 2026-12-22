@@ -162,12 +162,10 @@ console.log(url)
 ## Roadmap
 
 - Support for additional file formats
-- Code history
-- View & edit transformer
+- Edit an existing transformer (viewing and removing active transformers is already supported)
 - Encrypt URL and exported data
-- Advanced data manipulation, including column renaming, splitting and merging
+- Splitting and merging columns
 - Options to override detected encoding and delimiters
-- More export settings
 
 ## Out of Scope
 
